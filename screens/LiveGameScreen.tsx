@@ -8,15 +8,19 @@ interface LiveGameScreenProps {
   matches: Match[];
   updateMatchScore: (matchId: string, team: 1 | 2, increment: boolean) => void;
   onNextRound: () => void;
+  onFinishTournament: () => void;
   currentRound: number;
+  isSobeDesce?: boolean;
 }
 
 export const LiveGameScreen: React.FC<LiveGameScreenProps> = ({ 
     setScreen, 
     matches, 
     updateMatchScore, 
-    onNextRound, 
-    currentRound 
+    onNextRound,
+    onFinishTournament,
+    currentRound,
+    isSobeDesce = false
 }) => {
   
   if (matches.length === 0) {
@@ -32,7 +36,8 @@ export const LiveGameScreen: React.FC<LiveGameScreenProps> = ({
   const getRoundLabel = (r: number) => {
     if (r === 1) return 'Ronda 1 • Início';
     if (r === 2) return 'Ronda 2 • Troca';
-    return 'Ronda 3 • Confronto Final';
+    if (r === 3) return 'Ronda 3 • Confronto';
+    return `Ronda ${r} • Bónus`;
   };
 
   return (
@@ -41,7 +46,7 @@ export const LiveGameScreen: React.FC<LiveGameScreenProps> = ({
         <button onClick={() => setScreen(Screen.HOME)} className="size-10 flex items-center justify-center rounded-full bg-white/5"><span className="material-symbols-outlined text-[20px]">close</span></button>
         <div className="text-center">
              <span className="text-[10px] font-black text-primary uppercase tracking-[0.2em]">{getRoundLabel(currentRound)}</span>
-             <h2 className="text-xl font-black text-white">Ronda {currentRound}/3</h2>
+             <h2 className="text-xl font-black text-white">Ronda {currentRound}</h2>
         </div>
         <div className="size-10"></div>
       </header>
@@ -87,10 +92,25 @@ export const LiveGameScreen: React.FC<LiveGameScreenProps> = ({
       ))}
       </div>
 
-       <button onClick={onNextRound} className="w-full bg-primary text-background-dark font-black py-5 rounded-3xl shadow-2xl shadow-primary/20 flex items-center justify-center gap-3 active:scale-[0.98] transition-all">
-          <span className="material-symbols-outlined font-black">arrow_forward</span>
-          <span>{currentRound < 3 ? `AVANÇAR PARA RONDA ${currentRound + 1}` : 'FINALIZAR JOGOS'}</span>
-      </button>
+      <div className="flex flex-col gap-3 mt-4">
+        {(!isSobeDesce && currentRound >= 3) ? (
+            <button onClick={onFinishTournament} className="w-full bg-primary text-background-dark font-black py-5 rounded-3xl shadow-lg flex items-center justify-center gap-3 active:scale-[0.98] transition-all">
+                <span className="material-symbols-outlined font-black">arrow_forward</span>
+                <span>FINALIZAR JOGOS</span>
+            </button>
+        ) : (
+            <>
+                <button onClick={onNextRound} className="w-full bg-primary text-background-dark font-black py-5 rounded-3xl shadow-lg flex items-center justify-center gap-3 active:scale-[0.98] transition-all">
+                    <span className="material-symbols-outlined font-black">arrow_forward</span>
+                    <span>AVANÇAR PARA RONDA {currentRound + 1}</span>
+                </button>
+                <button onClick={onFinishTournament} className="w-full bg-background-dark border border-white/10 text-white font-bold py-4 rounded-3xl flex items-center justify-center gap-3 active:scale-[0.98] transition-all hover:bg-white/5">
+                    <span className="material-symbols-outlined">sports_score</span>
+                    <span>TERMINAR TORNEIO</span>
+                </button>
+            </>
+        )}
+      </div>
     </div>
   );
 };
