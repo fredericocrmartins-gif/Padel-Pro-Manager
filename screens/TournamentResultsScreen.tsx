@@ -2,15 +2,16 @@
 import React, { useMemo } from 'react';
 import { Screen, Match, Player } from '../types';
 import { renderGlobalAvatar } from './ProfileScreen';
-import { getTournamentStandings, getTournamentHighlights } from '../utils';
+import { getTournamentStandings, getTournamentHighlights, TournamentPointEntry } from '../utils';
 
 interface ResultsProps {
   setScreen: (screen: Screen) => void;
   matches?: Match[];
   players?: Player[];
+  pointLedger?: TournamentPointEntry[];
 }
 
-export const TournamentResultsScreen: React.FC<ResultsProps> = ({ setScreen, matches = [], players = [] }) => {
+export const TournamentResultsScreen: React.FC<ResultsProps> = ({ setScreen, matches = [], players = [], pointLedger = [] }) => {
   
   const standings = useMemo(() => {
     return getTournamentStandings(matches, players);
@@ -147,6 +148,40 @@ export const TournamentResultsScreen: React.FC<ResultsProps> = ({ setScreen, mat
               </p>
             </div>
           </div>
+        )}
+
+        {pointLedger.length > 0 && (
+          <section className="bg-card-dark rounded-3xl p-4 border border-white/5 mb-8 space-y-3 tabular-nums">
+            <div className="flex items-center justify-between px-1">
+              <h3 className="text-xs font-black text-white uppercase tracking-wider">Extrato de Pontos</h3>
+              <span className="text-[10px] text-gray-400">Jogos + Lugar</span>
+            </div>
+            <div className="divide-y divide-white/5">
+              {pointLedger.map(entry => (
+                <div key={entry.playerId} className="py-2.5 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {renderGlobalAvatar(entry.player, 'size-8')}
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-white truncate">
+                        {entry.player.nickname || entry.player.name}
+                      </p>
+                      <p className="text-[10px] text-gray-400">
+                        {entry.position}º · Jogos {entry.matchPointsDelta >= 0 ? '+' : ''}{entry.matchPointsDelta} · Lugar +{entry.placementPoints}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className={`text-xs font-black ${entry.totalDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      {entry.totalDelta >= 0 ? '+' : ''}{entry.totalDelta}
+                    </p>
+                    <p className="text-[10px] text-gray-500">
+                      {entry.pointsBefore} → {entry.pointsAfter}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
         )}
 
         <footer className="space-y-4">

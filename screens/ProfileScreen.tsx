@@ -8,6 +8,10 @@ import {
   createEmptyPlacements,
   getPlacementBucket,
   PLACEMENT_POINTS_RULES,
+  filterValidMatches,
+  getLevelRingClasses,
+  LEVEL_RING_LEGEND,
+  TournamentPointEntry,
 } from '../utils';
 import { PlayerRecapModal } from '../components/PlayerRecapModal';
 
@@ -21,6 +25,7 @@ interface ProfileProps {
   setScreen: (screen: Screen) => void;
   onUpdatePlayer?: (player: Player) => void;
   rankingHistory?: { date: string, points: number, level: string }[];
+  pointLedger?: TournamentPointEntry[];
   onViewTournament?: (tournament: Tournament) => void;
   selectedSeason?: string;
   availableSeasons?: string[];
@@ -47,15 +52,19 @@ const getInitials = (player: { name: string, lastName?: string }) => {
   return (first + last).toUpperCase();
 };
 
-export const renderGlobalAvatar = (p: { id: string, name: string, lastName?: string, image?: string, backgroundColor?: string }, sizeClass: string = 'size-10') => {
+export const renderGlobalAvatar = (
+  p: { id: string, name: string, lastName?: string, image?: string, backgroundColor?: string, level?: string, rankingPoints?: number },
+  sizeClass: string = 'size-10'
+) => {
   const usePlaceholder = !p.image || p.image.trim() === '';
+  const levelRing = getLevelRingClasses(p.level, p.rankingPoints);
   
   if (usePlaceholder) {
     const initials = getInitials(p);
     const bgColor = p.backgroundColor || getColorForId(p.id);
     
     return (
-      <div className={`${sizeClass} rounded-full ${bgColor} flex items-center justify-center border-2 border-white/20 text-white shadow-lg shrink-0 relative overflow-hidden group transition-all duration-300`}>
+      <div className={`${sizeClass} rounded-full ${bgColor} flex items-center justify-center border ${levelRing} text-white shadow-lg shrink-0 relative overflow-hidden group transition-all duration-300`}>
         <span className="material-symbols-outlined absolute text-[350%] opacity-30 pointer-events-none rotate-[-15deg] translate-x-2 translate-y-2 select-none">
           sports_tennis
         </span>
@@ -69,13 +78,13 @@ export const renderGlobalAvatar = (p: { id: string, name: string, lastName?: str
   return (
     <img 
       src={p.image} 
-      className={`${sizeClass} rounded-full object-cover border-2 border-white/10 shadow-md shrink-0`} 
+      className={`${sizeClass} rounded-full object-cover border ${levelRing} shadow-md shrink-0`} 
       alt={`${p.name} Avatar`} 
     />
   );
 };
 
-export const ProfileScreen: React.FC<ProfileProps> = ({ playerId, players, history, fullHistory = [], locations = [], setScreen, onUpdatePlayer, rankingHistory = [], onViewTournament, selectedSeason, availableSeasons, onSelectSeason }) => {
+export const ProfileScreen: React.FC<ProfileProps> = ({ playerId, players, history, fullHistory = [], locations = [], setScreen, onUpdatePlayer, rankingHistory = [], pointLedger = [], onViewTournament, selectedSeason, availableSeasons, onSelectSeason }) => {
   const [activeTab, setActiveTab] = useState<TabType>('overview');
   const [isEditing, setIsEditing] = useState(false);
   const [showRecap, setShowRecap] = useState(false);
@@ -111,8 +120,8 @@ export const ProfileScreen: React.FC<ProfileProps> = ({ playerId, players, histo
     const myTournaments: Tournament[] = [];
     const myWonTournaments: Tournament[] = [];
     
-    const partners = new Map<string, { id: string, name: string, lastName?: string, image: string, backgroundColor?: string, wins: number, games: number, matches: Match[] }>();
-    const rivals = new Map<string, { id: string, name: string, lastName?: string, image: string, backgroundColor?: string, winsAgainst: number, lossesAgainst: number, games: number, matches: Match[] }>();
+    const partners = new Map<string, { id: string, name: string, lastName?: string, image: string, backgroundColor?: string, level?: string, rankingPoints?: number, wins: number, games: number, matches: Match[] }>();
+    const rivals = new Map<string, { id: string, name: string, lastName?: string, image: string, backgroundColor?: string, level?: string, rankingPoints?: number, winsAgainst: number, lossesAgainst: number, games: number, matches: Match[] }>();
 
     let pointsScored = 0;
     let pointsConceded = 0;
@@ -123,11 +132,12 @@ export const ProfileScreen: React.FC<ProfileProps> = ({ playerId, players, histo
     const finishedHistory = history.filter(t => t.status === 'finished');
 
     finishedHistory.forEach(t => {
-        const tMatches = t.matches?.filter(m => [...m.team1, ...m.team2].some(p => p.id === playerId)) || [];
+        const validMatches = filterValidMatches(t.matches || []);
+        const tMatches = validMatches.filter(m => [...m.team1, ...m.team2].some(p => p.id === playerId));
         if (tMatches.length > 0) {
             myTournaments.push(t);
             
-            const standings = getTournamentStandings(t.matches || []);
+            const standings = getTournamentStandings(validMatches);
             const myBestStanding = standings
               .filter(s => s.playerIds.includes(playerId))
               .sort((a, b) => a.position - b.position)[0];
@@ -160,14 +170,14 @@ export const ProfileScreen: React.FC<ProfileProps> = ({ playerId, players, histo
                 myTeam.forEach(p => {
                     if (p.id === playerId) return;
                     const latestP = getLatestPlayer(p.id, p);
-                    if (!partners.has(p.id)) partners.set(p.id, { id: p.id, name: latestP.nickname || latestP.name, lastName: latestP.lastName, image: latestP.image, backgroundColor: latestP.backgroundColor, wins: 0, games: 0, matches: [] });
+                    if (!partners.has(p.id)) partners.set(p.id, { id: p.id, name: latestP.nickname || latestP.name, lastName: latestP.lastName, image: latestP.image, backgroundColor: latestP.backgroundColor, level: latestP.level, rankingPoints: latestP.rankingPoints, wins: 0, games: 0, matches: [] });
                     const pd = partners.get(p.id)!;
                     pd.games++; pd.matches.push(m); if (won) pd.wins++;
                 });
 
                 oppTeam.forEach(p => {
                     const latestP = getLatestPlayer(p.id, p);
-                    if (!rivals.has(p.id)) rivals.set(p.id, { id: p.id, name: latestP.nickname || latestP.name, lastName: latestP.lastName, image: latestP.image, backgroundColor: latestP.backgroundColor, winsAgainst: 0, lossesAgainst: 0, games: 0, matches: [] });
+                    if (!rivals.has(p.id)) rivals.set(p.id, { id: p.id, name: latestP.nickname || latestP.name, lastName: latestP.lastName, image: latestP.image, backgroundColor: latestP.backgroundColor, level: latestP.level, rankingPoints: latestP.rankingPoints, winsAgainst: 0, lossesAgainst: 0, games: 0, matches: [] });
                     const rd = rivals.get(p.id)!;
                     rd.games++; rd.matches.push(m); if (won) rd.winsAgainst++; else rd.lossesAgainst++;
                 });
@@ -628,6 +638,61 @@ export const ProfileScreen: React.FC<ProfileProps> = ({ playerId, players, histo
                           </div>
                         ))}
                       </div>
+                  </div>
+
+                  {pointLedger.length > 0 && (
+                    <div className="bg-card-dark p-4 rounded-3xl border border-white/5 space-y-3">
+                      <div className="flex items-center justify-between px-1">
+                        <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Extrato por Torneio</p>
+                        <span className="text-[10px] font-bold text-gray-500 tabular-nums">{pointLedger.length} torneios</span>
+                      </div>
+                      <div className="divide-y divide-white/5">
+                        {[...pointLedger].reverse().map(entry => {
+                          const targetTournament = fullHistory.find(t => t.id === entry.tournamentId) || history.find(t => t.id === entry.tournamentId);
+                          return (
+                            <button
+                              key={entry.tournamentId}
+                              type="button"
+                              onClick={() => targetTournament && onViewTournament?.(targetTournament)}
+                              className="w-full py-3 flex items-center justify-between gap-2 text-left active:bg-white/5 rounded-xl px-1.5 transition-colors min-h-[44px]"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2">
+                                  <span className={`text-[10px] font-black tabular-nums px-1.5 py-0.5 rounded-md ${entry.position === 1 ? 'bg-amber-400/15 text-amber-300' : entry.position <= 3 ? 'bg-primary/15 text-primary' : 'bg-white/5 text-gray-400'}`}>
+                                    {entry.position}º
+                                  </span>
+                                  <span className="text-xs font-bold text-white truncate">{entry.locationName}</span>
+                                </div>
+                                <p className="text-[10px] text-gray-500 mt-1 tabular-nums">
+                                  {entry.shortDate} · {entry.wins}V/{entry.losses}D · Jogos {entry.matchPointsDelta >= 0 ? '+' : ''}{entry.matchPointsDelta} · Lugar +{entry.placementPoints}
+                                </p>
+                              </div>
+                              <div className="text-right shrink-0 tabular-nums">
+                                <p className={`text-xs font-black ${entry.totalDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                                  {entry.totalDelta >= 0 ? '+' : ''}{entry.totalDelta}
+                                </p>
+                                <p className="text-[10px] text-gray-400">
+                                  {entry.pointsAfter} pts · {entry.rankAfter}º
+                                </p>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="bg-card-dark/60 px-4 py-3 rounded-2xl border border-white/5 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[9px] font-black text-gray-500 uppercase tracking-widest">Anel de Nível</span>
+                    <div className="flex items-center gap-3 flex-wrap">
+                      {LEVEL_RING_LEGEND.map(item => (
+                        <div key={item.level} className="flex items-center gap-1.5 text-[10px] text-gray-300">
+                          <span className={`size-2 rounded-full ${item.dot}`} />
+                          <span className="font-semibold">{item.level}</span>
+                          <span className="text-gray-500 text-[9px] tabular-nums">{item.minPts}</span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
               </div>
           )}

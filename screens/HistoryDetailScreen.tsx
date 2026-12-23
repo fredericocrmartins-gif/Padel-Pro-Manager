@@ -2,18 +2,35 @@
 import React, { useMemo } from 'react';
 import { Screen, Tournament, Match, Player, Location } from '../types';
 import { renderGlobalAvatar } from './ProfileScreen';
-import { getTournamentStandings, getTournamentHighlights } from '../utils';
+import {
+  getTournamentStandings,
+  getTournamentHighlights,
+  countEmptyMatches,
+  isValidMatch,
+  TournamentPointEntry,
+} from '../utils';
 
 interface HistoryDetailProps {
   setScreen: (screen: Screen) => void;
   tournament: Tournament;
   locations: Location[];
   players: Player[];
+  pointLedger?: TournamentPointEntry[];
   onDeleteTournament?: (id: string) => void;
+  onCleanEmptyMatches?: (tournamentId: string) => void;
 }
 
-export const HistoryDetailScreen: React.FC<HistoryDetailProps> = ({ setScreen, tournament, locations, players, onDeleteTournament }) => {
+export const HistoryDetailScreen: React.FC<HistoryDetailProps> = ({
+  setScreen,
+  tournament,
+  locations,
+  players,
+  pointLedger = [],
+  onDeleteTournament,
+  onCleanEmptyMatches,
+}) => {
   const matches = tournament.matches || [];
+  const emptyCount = countEmptyMatches(matches);
   const loc = locations.find(l => l.id === tournament.locationId);
 
   // Encontrar os objetos de jogador completos para os IDs confirmados
@@ -182,6 +199,27 @@ export const HistoryDetailScreen: React.FC<HistoryDetailProps> = ({ setScreen, t
           </section>
         )}
 
+        {emptyCount > 0 && (
+          <section className="bg-amber-400/10 border border-amber-400/25 rounded-3xl p-4 flex flex-col gap-3">
+            <div className="flex items-start gap-2.5 text-xs text-amber-200">
+              <span className="material-symbols-outlined text-amber-400 text-[18px] shrink-0 mt-0.5">info</span>
+              <p className="tabular-nums">
+                Este torneio tem <strong>{emptyCount}</strong> jogo{emptyCount > 1 ? 's' : ''} com resultado <strong>0–0</strong>, já ignorado{emptyCount > 1 ? 's' : ''} automaticamente nas estatísticas e rankings.
+              </p>
+            </div>
+            {onCleanEmptyMatches && (
+              <button
+                type="button"
+                onClick={() => onCleanEmptyMatches(tournament.id)}
+                className="w-full py-2.5 rounded-2xl bg-amber-400/20 border border-amber-400/35 text-amber-200 text-xs font-black flex items-center justify-center gap-2 active:scale-95 transition-transform"
+              >
+                <span className="material-symbols-outlined text-[16px]">cleaning_services</span>
+                Limpar Rondas Vazias (0–0)
+              </button>
+            )}
+          </section>
+        )}
+
         <div className="space-y-8">
             {rounds.map(round => (
                 <div key={round} className="space-y-4">
@@ -193,18 +231,24 @@ export const HistoryDetailScreen: React.FC<HistoryDetailProps> = ({ setScreen, t
                         {matches.filter(m => m.round === round).map(match => {
                             const team1Wins = match.score1 > match.score2;
                             const team2Wins = match.score2 > match.score1;
+                            const emptyMatch = !isValidMatch(match);
                             
                             return (
-                                <div key={match.id} className="bg-card-dark rounded-3xl border border-white/5 p-5 shadow-lg flex flex-col gap-4 relative overflow-hidden group">
+                                <div key={match.id} className={`bg-card-dark rounded-3xl border p-5 shadow-lg flex flex-col gap-4 relative overflow-hidden group ${emptyMatch ? 'border-amber-400/30 opacity-65' : 'border-white/5'}`}>
                                     <div className="flex items-center justify-between text-[9px] font-bold text-gray-600 uppercase tracking-widest border-b border-white/5 pb-3">
                                         <span>Campo {match.court}</span>
-                                        <span className="text-primary">Finalizado</span>
+                                        <span className={emptyMatch ? 'text-amber-400' : 'text-primary'}>
+                                          {emptyMatch ? '0–0 · Ignorado' : 'Finalizado'}
+                                        </span>
                                     </div>
 
                                     <div className="flex items-center justify-between gap-2">
                                         <div className={`flex flex-col items-center gap-2 flex-1 transition-all duration-500 ${team2Wins ? 'opacity-40 grayscale' : 'scale-105'}`}>
                                             <div className="flex -space-x-2">
-                                                {match.team1.map(p => <div key={p.id}>{renderGlobalAvatar(p, 'size-8')}</div>)}
+                                                {match.team1.map(p => {
+                                                  const latest = players.find(pl => pl.id === p.id) || p;
+                                                  return <div key={p.id}>{renderGlobalAvatar(latest, 'size-8')}</div>;
+                                                })}
                                             </div>
                                             <span className={`text-[9px] font-black text-center leading-tight ${team1Wins ? 'text-primary' : 'text-white'}`}>
                                                 {match.team1.map(p => p.nickname || p.name.split(' ')[0]).join('/')}
@@ -219,7 +263,10 @@ export const HistoryDetailScreen: React.FC<HistoryDetailProps> = ({ setScreen, t
 
                                         <div className={`flex flex-col items-center gap-2 flex-1 transition-all duration-500 ${team1Wins ? 'opacity-40 grayscale' : 'scale-105'}`}>
                                             <div className="flex -space-x-2">
-                                                {match.team2.map(p => <div key={p.id}>{renderGlobalAvatar(p, 'size-8')}</div>)}
+                                                {match.team2.map(p => {
+                                                  const latest = players.find(pl => pl.id === p.id) || p;
+                                                  return <div key={p.id}>{renderGlobalAvatar(latest, 'size-8')}</div>;
+                                                })}
                                             </div>
                                             <span className={`text-[9px] font-black text-center leading-tight ${team2Wins ? 'text-primary' : 'text-white'}`}>
                                                 {match.team2.map(p => p.nickname || p.name.split(' ')[0]).join('/')}
@@ -295,6 +342,40 @@ export const HistoryDetailScreen: React.FC<HistoryDetailProps> = ({ setScreen, t
                     })}
                 </div>
             </section>
+        )}
+
+        {pointLedger.length > 0 && (
+          <section className="bg-card-dark rounded-[2rem] border border-white/5 p-5 shadow-xl space-y-3 tabular-nums">
+            <div className="flex items-center justify-between px-1">
+              <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-[0.2em]">Extrato de Pontos</h3>
+              <span className="text-[10px] text-gray-500">Antes → Depois</span>
+            </div>
+            <div className="divide-y divide-white/5">
+              {pointLedger.map(entry => (
+                <div key={entry.playerId} className="py-2.5 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {renderGlobalAvatar(entry.player, 'size-8')}
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-white truncate">
+                        {entry.player.nickname || entry.player.name}
+                      </p>
+                      <p className="text-[10px] text-gray-400">
+                        {entry.position}º · {entry.wins}V/{entry.losses}D · Jogos {entry.matchPointsDelta >= 0 ? '+' : ''}{entry.matchPointsDelta} · Lugar +{entry.placementPoints}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className={`text-xs font-black ${entry.totalDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      {entry.totalDelta >= 0 ? '+' : ''}{entry.totalDelta}
+                    </p>
+                    <p className="text-[10px] text-gray-500">
+                      {entry.pointsBefore} → {entry.pointsAfter}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
         )}
 
         {/* Botão de Partilha no Final */}

@@ -39,6 +39,41 @@ export interface RankingHistoryPoint {
   level: string;
 }
 
+export interface TournamentPointEntry {
+  tournamentId: string;
+  date: string;
+  shortDate: string;
+  locationName: string;
+  playerId: string;
+  player: Player;
+  position: number;
+  wins: number;
+  losses: number;
+  matchPointsDelta: number;
+  placementPoints: number;
+  totalDelta: number;
+  pointsBefore: number;
+  pointsAfter: number;
+  rankAfter: number;
+}
+
+export interface PositionTimelineStep {
+  tournamentId: string;
+  date: string;
+  shortDate: string;
+  locationName: string;
+  totalActive: number;
+  ranks: Record<
+    string,
+    {
+      position: number;
+      points: number;
+      delta: number;
+      tournamentPos: number;
+    }
+  >;
+}
+
 export interface PlayerRankingData {
   current: number;
   history: RankingHistoryPoint[];
@@ -48,6 +83,77 @@ export interface PlayerRankingData {
   podiums: number;
   tournamentsCount: number;
   avgPosition: number | null;
+}
+
+export interface ArenaBlowoutMatch {
+  matchId: string;
+  tournamentId: string;
+  date: string;
+  locationName: string;
+  round: number;
+  winners: Player[];
+  losers: Player[];
+  scoreWin: number;
+  scoreLose: number;
+  diff: number;
+}
+
+export interface ArenaPlayerSummary {
+  player: Player;
+  tournaments: number;
+  games: number;
+  wins: number;
+  losses: number;
+  winRate: number;
+  pointsScored: number;
+  pointsConceded: number;
+  pointsDiff: number;
+  avgScored: number;
+  avgConceded: number;
+  avgDiff: number;
+  placements: PlacementCounts;
+  podiums: number;
+  podiumRate: number;
+  avgPosition: number | null;
+  runnerUps: number;
+  closeGames: number;
+  closeWins: number;
+  closeLosses: number;
+  closeWinRate: number;
+  maxWinStreak: number;
+  maxLossStreak: number;
+  rankingPoints: number;
+  matchPointsDelta: number;
+  placementPointsTotal: number;
+  eloDelta: number;
+  currentRank: number;
+}
+
+export interface ArenaRelationRow {
+  player: Player;
+  games: number;
+  wins: number;
+  losses: number;
+  winRate: number;
+  balance: number;
+  pointsDiff: number;
+}
+
+export interface ArenaData {
+  mode: RecapPeriodMode;
+  periodValue: string;
+  periodLabel: string;
+  totalTournaments: number;
+  totalMatches: number;
+  ignoredEmptyMatches: number;
+  activePlayers: ArenaPlayerSummary[];
+  timeline: PositionTimelineStep[];
+  playerLedgers: Map<string, TournamentPointEntry[]>;
+  ledgersByTournament: Map<string, TournamentPointEntry[]>;
+  biggestBlowouts: ArenaBlowoutMatch[];
+  closestMatches: ArenaBlowoutMatch[];
+  partnersMatrix: Map<string, ArenaRelationRow[]>;
+  rivalsMatrix: Map<string, ArenaRelationRow[]>;
 }
 
 export type RecapPeriodMode = 'civil_year' | 'season' | 'global';
@@ -174,6 +280,63 @@ export const getLevelFromPoints = (pts: number): string => {
   return 'Nível 1';
 };
 
+export const LEVEL_RING_LEGEND = [
+  { level: 'Pro', minPts: '1600+', dot: 'bg-amber-400', ring: 'ring-amber-400/75' },
+  { level: 'Nível 3', minPts: '1400+', dot: 'bg-purple-400', ring: 'ring-purple-400/70' },
+  { level: 'Nível 2', minPts: '1200+', dot: 'bg-emerald-400', ring: 'ring-emerald-400/65' },
+  { level: 'Nível 1', minPts: '<1200', dot: 'bg-slate-400', ring: 'ring-slate-400/45' },
+] as const;
+
+export const getLevelRingClasses = (level?: string, rankingPoints?: number): string => {
+  const resolved =
+    level ||
+    (typeof rankingPoints === 'number' ? getLevelFromPoints(rankingPoints) : undefined);
+  if (resolved === 'Pro') return 'ring-2 ring-amber-400/75 border-amber-300/60';
+  if (resolved === 'Nível 3') return 'ring-2 ring-purple-400/70 border-purple-300/55';
+  if (resolved === 'Nível 2') return 'ring-2 ring-emerald-400/65 border-emerald-300/50';
+  return 'ring-1 ring-slate-400/40 border-white/15';
+};
+
+export const isValidMatch = (m: Match): boolean => {
+  return (m.score1 || 0) > 0 || (m.score2 || 0) > 0;
+};
+
+export const filterValidMatches = (matches: Match[] = []): Match[] => {
+  return matches.filter(isValidMatch);
+};
+
+export const countEmptyMatches = (matches: Match[] = []): number => {
+  return matches.filter(m => !isValidMatch(m)).length;
+};
+
+export const getEmptyRoundNumbers = (matches: Match[] = []): number[] => {
+  const byRound = new Map<number, Match[]>();
+  matches.forEach(m => {
+    const list = byRound.get(m.round) || [];
+    list.push(m);
+    byRound.set(m.round, list);
+  });
+  const emptyRounds: number[] = [];
+  byRound.forEach((list, round) => {
+    if (list.length > 0 && list.every(m => !isValidMatch(m))) {
+      emptyRounds.push(round);
+    }
+  });
+  return emptyRounds.sort((a, b) => a - b);
+};
+
+export const computeAttendanceMap = (history: Tournament[]): Map<string, number> => {
+  const map = new Map<string, number>();
+  history.forEach(t => {
+    if (t.status !== 'finished') return;
+    const valid = filterValidMatches(t.matches || []);
+    const seen = new Set<string>();
+    valid.forEach(m => [...m.team1, ...m.team2].forEach(p => seen.add(p.id)));
+    seen.forEach(pid => map.set(pid, (map.get(pid) || 0) + 1));
+  });
+  return map;
+};
+
 export const getLatestPlayer = (hp: Player, players?: Player[]): Player => {
   if (!hp || !players || players.length === 0) return hp;
   return players.find(p => p.id === hp.id) || hp;
@@ -275,7 +438,7 @@ export const getTournamentStandings = (
     return stats.get(key)!;
   };
 
-  matches.forEach(m => {
+  filterValidMatches(matches).forEach(m => {
     const s1 = getOrCreate(m.team1);
     const s2 = getOrCreate(m.team2);
 
@@ -314,7 +477,8 @@ export const getTournamentStandings = (
 };
 
 export const getTournamentHighlights = (matches: Match[] = []): TournamentHighlights => {
-  if (!matches || matches.length === 0) {
+  const valid = filterValidMatches(matches);
+  if (valid.length === 0) {
     return {
       totalMatches: 0,
       totalPoints: 0,
@@ -330,7 +494,7 @@ export const getTournamentHighlights = (matches: Match[] = []): TournamentHighli
   let biggestBlowout: (Match & { diff: number }) | null = null;
   let highestScoringMatch: (Match & { total: number }) | null = null;
 
-  matches.forEach(m => {
+  valid.forEach(m => {
     const total = m.score1 + m.score2;
     const diff = Math.abs(m.score1 - m.score2);
     totalPoints += total;
@@ -347,25 +511,34 @@ export const getTournamentHighlights = (matches: Match[] = []): TournamentHighli
   });
 
   return {
-    totalMatches: matches.length,
+    totalMatches: valid.length,
     totalPoints,
-    avgPointsPerMatch: Math.round((totalPoints / matches.length) * 10) / 10,
+    avgPointsPerMatch: Math.round((totalPoints / valid.length) * 10) / 10,
     closestMatch,
     biggestBlowout,
     highestScoringMatch,
   };
 };
 
-export const calculateRankingsFromFilteredHistory = (
+export const computeRankLedgerAndTimeline = (
   players: Player[],
-  filteredHistory: Tournament[]
-): Map<string, PlayerRankingData> => {
+  filteredHistory: Tournament[],
+  locations: Location[] = []
+): {
+  rankings: Map<string, PlayerRankingData>;
+  ledgersByTournament: Map<string, TournamentPointEntry[]>;
+  playerLedgers: Map<string, TournamentPointEntry[]>;
+  timeline: PositionTimelineStep[];
+} => {
   const rankings = new Map<
     string,
     PlayerRankingData & { positionSum: number }
   >();
+  const ledgersByTournament = new Map<string, TournamentPointEntry[]>();
+  const playerLedgers = new Map<string, TournamentPointEntry[]>();
+  const timeline: PositionTimelineStep[] = [];
 
-  players.forEach(p =>
+  players.forEach(p => {
     rankings.set(p.id, {
       current: 1000,
       history: [{ date: 'Início', points: 1000, level: 'Nível 1' }],
@@ -376,23 +549,31 @@ export const calculateRankingsFromFilteredHistory = (
       tournamentsCount: 0,
       avgPosition: null,
       positionSum: 0,
-    })
-  );
+    });
+    playerLedgers.set(p.id, []);
+  });
 
   const sortedHistory = [...filteredHistory]
     .filter(t => t.status === 'finished')
     .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
   sortedHistory.forEach(t => {
-    if (!t.matches || t.matches.length === 0) return;
+    const validMatches = filterValidMatches(t.matches || []);
+    if (validMatches.length === 0) return;
 
-    const standings = getTournamentStandings(t.matches);
+    const locationName =
+      locations.find(l => l.id === t.locationId)?.name || 'Clube N/A';
+    const shortDate = new Date(t.date).toLocaleDateString('pt-PT', {
+      day: '2-digit',
+      month: 'short',
+    });
+
+    const standings = getTournamentStandings(validMatches);
     const placementByPlayer = new Map<string, { position: number; bonus: number }>();
 
     standings.forEach(team => {
       team.playerIds.forEach(pid => {
         const existing = placementByPlayer.get(pid);
-        // Caso raro de jogador repetir em mais que uma chave (e.g. troca de parceiro): preserva melhor posição
         if (!existing || team.position < existing.position) {
           placementByPlayer.set(pid, {
             position: team.position,
@@ -402,8 +583,21 @@ export const calculateRankingsFromFilteredHistory = (
       });
     });
 
-    // Pontos por jogo: Vitória +20, Derrota -12, chão mínimo 800
-    t.matches.forEach(m => {
+    // Rastrear pontos antes do torneio + V/D + delta só deste torneio
+    const beforeMap = new Map<string, number>();
+    const tMatchDelta = new Map<string, number>();
+    const tWins = new Map<string, number>();
+    const tLosses = new Map<string, number>();
+    const affected = new Set<string>();
+
+    validMatches.forEach(m => {
+      [...m.team1, ...m.team2].forEach(p => {
+        affected.add(p.id);
+        if (!beforeMap.has(p.id)) {
+          beforeMap.set(p.id, rankings.get(p.id)?.current ?? 1000);
+        }
+      });
+
       const updateP = (p: Player, won: boolean) => {
         const d = rankings.get(p.id);
         if (!d) return;
@@ -411,17 +605,18 @@ export const calculateRankingsFromFilteredHistory = (
         const before = d.current;
         let next = before + delta;
         if (next < 800) next = 800;
-        d.matchPointsDelta += next - before;
+        const applied = next - before;
+        d.matchPointsDelta += applied;
         d.current = next;
+        tMatchDelta.set(p.id, (tMatchDelta.get(p.id) || 0) + applied);
+        if (won) tWins.set(p.id, (tWins.get(p.id) || 0) + 1);
+        else tLosses.set(p.id, (tLosses.get(p.id) || 0) + 1);
       };
       m.team1.forEach(p => updateP(p, m.score1 > m.score2));
       m.team2.forEach(p => updateP(p, m.score2 > m.score1));
     });
 
-    // Bónus retroativo de classificação final: 1º:50, 2º:25, 3º:10, 4º:5, 5º:2, 6º+:0
-    const affected = new Set<string>();
-    t.matches.forEach(m => [...m.team1, ...m.team2].forEach(p => affected.add(p.id)));
-
+    // Bónus retroativo de classificação final
     affected.forEach(pid => {
       const d = rankings.get(pid);
       if (!d) return;
@@ -437,14 +632,76 @@ export const calculateRankingsFromFilteredHistory = (
         d.avgPosition = Math.round((d.positionSum / d.tournamentsCount) * 10) / 10;
       }
       d.history.push({
-        date: new Date(t.date).toLocaleDateString('pt-PT', {
-          day: '2-digit',
-          month: 'short',
-        }),
+        date: shortDate,
         points: d.current,
         level: getLevelFromPoints(d.current),
       });
     });
+
+    // Calcular ranking acumulado de todos os jogadores ativos após este torneio
+    const activeSnapshot = Array.from(rankings.entries())
+      .filter(([, data]) => data.tournamentsCount > 0)
+      .sort((a, b) => b[1].current - a[1].current || b[1].podiums - a[1].podiums);
+
+    const rankAfterMap = new Map<string, number>();
+    const timelineRanks: PositionTimelineStep['ranks'] = {};
+
+    activeSnapshot.forEach(([pid, data], idx) => {
+      const pos = idx + 1;
+      rankAfterMap.set(pid, pos);
+      const before = beforeMap.get(pid) ?? data.current;
+      timelineRanks[pid] = {
+        position: pos,
+        points: data.current,
+        delta: affected.has(pid) ? data.current - before : 0,
+        tournamentPos: placementByPlayer.get(pid)?.position || 0,
+      };
+    });
+
+    timeline.push({
+      tournamentId: t.id,
+      date: t.date,
+      shortDate,
+      locationName,
+      totalActive: activeSnapshot.length,
+      ranks: timelineRanks,
+    });
+
+    const tournamentLedger: TournamentPointEntry[] = [];
+    affected.forEach(pid => {
+      const playerObj = players.find(p => p.id === pid);
+      const d = rankings.get(pid);
+      if (!playerObj || !d) return;
+      const pointsBefore = beforeMap.get(pid) ?? 1000;
+      const pointsAfter = d.current;
+      const matchDelta = tMatchDelta.get(pid) || 0;
+      const placementPoints = placementByPlayer.get(pid)?.bonus || 0;
+      const entry: TournamentPointEntry = {
+        tournamentId: t.id,
+        date: t.date,
+        shortDate,
+        locationName,
+        playerId: pid,
+        player: playerObj,
+        position: placementByPlayer.get(pid)?.position || 0,
+        wins: tWins.get(pid) || 0,
+        losses: tLosses.get(pid) || 0,
+        matchPointsDelta: matchDelta,
+        placementPoints,
+        totalDelta: pointsAfter - pointsBefore,
+        pointsBefore,
+        pointsAfter,
+        rankAfter: rankAfterMap.get(pid) || 0,
+      };
+      tournamentLedger.push(entry);
+      const pList = playerLedgers.get(pid);
+      if (pList) pList.push(entry);
+    });
+
+    tournamentLedger.sort(
+      (a, b) => b.totalDelta - a.totalDelta || a.position - b.position
+    );
+    ledgersByTournament.set(t.id, tournamentLedger);
   });
 
   const cleanResult = new Map<string, PlayerRankingData>();
@@ -452,7 +709,20 @@ export const calculateRankingsFromFilteredHistory = (
     const { positionSum: _omit, ...rest } = value;
     cleanResult.set(key, rest);
   });
-  return cleanResult;
+
+  return {
+    rankings: cleanResult,
+    ledgersByTournament,
+    playerLedgers,
+    timeline,
+  };
+};
+
+export const calculateRankingsFromFilteredHistory = (
+  players: Player[],
+  filteredHistory: Tournament[]
+): Map<string, PlayerRankingData> => {
+  return computeRankLedgerAndTimeline(players, filteredHistory).rankings;
 };
 
 export const calculateRankings = (
@@ -462,7 +732,289 @@ export const calculateRankings = (
 ): Map<string, PlayerRankingData> => {
   const mode: RecapPeriodMode = selectedSeason === 'Global' ? 'global' : 'season';
   const filteredHistory = filterHistoryByPeriod(tournamentHistory, mode, selectedSeason);
-  return calculateRankingsFromFilteredHistory(players, filteredHistory);
+  return computeRankLedgerAndTimeline(players, filteredHistory).rankings;
+};
+
+export const computeArenaData = (
+  players: Player[],
+  fullHistory: Tournament[],
+  locations: Location[],
+  mode: RecapPeriodMode,
+  periodValue: string
+): ArenaData => {
+  const filteredHistory = filterHistoryByPeriod(fullHistory, mode, periodValue).sort(
+    (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
+  );
+
+  const periodLabel =
+    mode === 'global'
+      ? 'Carreira Global'
+      : mode === 'season'
+      ? `Época ${periodValue}`
+      : `Ano ${periodValue}`;
+
+  const { rankings, ledgersByTournament, playerLedgers, timeline } =
+    computeRankLedgerAndTimeline(players, filteredHistory, locations);
+
+  let totalMatches = 0;
+  let ignoredEmptyMatches = 0;
+  const blowoutCandidates: ArenaBlowoutMatch[] = [];
+
+  const summaryMap = new Map<
+    string,
+    {
+      tournaments: number;
+      games: number;
+      wins: number;
+      losses: number;
+      pointsScored: number;
+      pointsConceded: number;
+      closeGames: number;
+      closeWins: number;
+      closeLosses: number;
+      curWin: number;
+      curLoss: number;
+      maxWinStreak: number;
+      maxLossStreak: number;
+    }
+  >();
+
+  const partnersMatrix = new Map<string, Map<string, ArenaRelationRow>>();
+  const rivalsMatrix = new Map<string, Map<string, ArenaRelationRow>>();
+
+  players.forEach(p => {
+    summaryMap.set(p.id, {
+      tournaments: 0,
+      games: 0,
+      wins: 0,
+      losses: 0,
+      pointsScored: 0,
+      pointsConceded: 0,
+      closeGames: 0,
+      closeWins: 0,
+      closeLosses: 0,
+      curWin: 0,
+      curLoss: 0,
+      maxWinStreak: 0,
+      maxLossStreak: 0,
+    });
+    partnersMatrix.set(p.id, new Map());
+    rivalsMatrix.set(p.id, new Map());
+  });
+
+  filteredHistory.forEach(t => {
+    const rawMatches = t.matches || [];
+    const validMatches = filterValidMatches(rawMatches);
+    ignoredEmptyMatches += rawMatches.length - validMatches.length;
+    if (validMatches.length === 0) return;
+
+    const locName = locations.find(l => l.id === t.locationId)?.name || 'Clube N/A';
+    const seenInTournament = new Set<string>();
+
+    const sortedMatches = [...validMatches].sort((a, b) => a.round - b.round);
+
+    sortedMatches.forEach(m => {
+      totalMatches += 1;
+      const diff = Math.abs(m.score1 - m.score2);
+      const t1Won = m.score1 > m.score2;
+      const t1Latest = m.team1.map(p => getLatestPlayer(p, players));
+      const t2Latest = m.team2.map(p => getLatestPlayer(p, players));
+
+      blowoutCandidates.push({
+        matchId: m.id,
+        tournamentId: t.id,
+        date: t.date,
+        locationName: locName,
+        round: m.round,
+        winners: t1Won ? t1Latest : t2Latest,
+        losers: t1Won ? t2Latest : t1Latest,
+        scoreWin: t1Won ? m.score1 : m.score2,
+        scoreLose: t1Won ? m.score2 : m.score1,
+        diff,
+      });
+
+      const isClose = diff <= 2;
+
+      const processTeam = (
+        myTeam: Player[],
+        oppTeam: Player[],
+        scoreFor: number,
+        scoreAgainst: number,
+        won: boolean
+      ) => {
+        myTeam.forEach(p => {
+          seenInTournament.add(p.id);
+          const s = summaryMap.get(p.id);
+          if (s) {
+            s.games += 1;
+            s.pointsScored += scoreFor;
+            s.pointsConceded += scoreAgainst;
+            if (won) {
+              s.wins += 1;
+              s.curWin += 1;
+              s.curLoss = 0;
+              if (s.curWin > s.maxWinStreak) s.maxWinStreak = s.curWin;
+            } else {
+              s.losses += 1;
+              s.curLoss += 1;
+              s.curWin = 0;
+              if (s.curLoss > s.maxLossStreak) s.maxLossStreak = s.curLoss;
+            }
+            if (isClose) {
+              s.closeGames += 1;
+              if (won) s.closeWins += 1;
+              else s.closeLosses += 1;
+            }
+          }
+
+          // Parceiros
+          const pMap = partnersMatrix.get(p.id);
+          if (pMap) {
+            myTeam.forEach(mate => {
+              if (mate.id === p.id) return;
+              const latestMate = getLatestPlayer(mate, players);
+              if (!pMap.has(mate.id)) {
+                pMap.set(mate.id, {
+                  player: latestMate,
+                  games: 0,
+                  wins: 0,
+                  losses: 0,
+                  winRate: 0,
+                  balance: 0,
+                  pointsDiff: 0,
+                });
+              }
+              const row = pMap.get(mate.id)!;
+              row.games += 1;
+              if (won) row.wins += 1;
+              else row.losses += 1;
+              row.balance = row.wins - row.losses;
+              row.pointsDiff += scoreFor - scoreAgainst;
+              row.winRate = Math.round((row.wins / row.games) * 100);
+            });
+          }
+
+          // Rivais
+          const rMap = rivalsMatrix.get(p.id);
+          if (rMap) {
+            oppTeam.forEach(opp => {
+              const latestOpp = getLatestPlayer(opp, players);
+              if (!rMap.has(opp.id)) {
+                rMap.set(opp.id, {
+                  player: latestOpp,
+                  games: 0,
+                  wins: 0,
+                  losses: 0,
+                  winRate: 0,
+                  balance: 0,
+                  pointsDiff: 0,
+                });
+              }
+              const row = rMap.get(opp.id)!;
+              row.games += 1;
+              if (won) row.wins += 1;
+              else row.losses += 1;
+              row.balance = row.wins - row.losses;
+              row.pointsDiff += scoreFor - scoreAgainst;
+              row.winRate = Math.round((row.wins / row.games) * 100);
+            });
+          }
+        });
+      };
+
+      processTeam(m.team1, m.team2, m.score1, m.score2, t1Won);
+      processTeam(m.team2, m.team1, m.score2, m.score1, !t1Won);
+    });
+
+    seenInTournament.forEach(pid => {
+      const s = summaryMap.get(pid);
+      if (s) s.tournaments += 1;
+    });
+  });
+
+  const activeRankSorted = Array.from(rankings.entries())
+    .filter(([, r]) => r.tournamentsCount > 0)
+    .sort((a, b) => b[1].current - a[1].current || b[1].podiums - a[1].podiums);
+
+  const rankById = new Map<string, number>();
+  activeRankSorted.forEach(([pid], i) => rankById.set(pid, i + 1));
+
+  const activePlayers: ArenaPlayerSummary[] = [];
+  players.forEach(p => {
+    const s = summaryMap.get(p.id);
+    const r = rankings.get(p.id);
+    if (!s || !r || s.games === 0) return;
+    const pointsDiff = s.pointsScored - s.pointsConceded;
+    activePlayers.push({
+      player: p,
+      tournaments: s.tournaments,
+      games: s.games,
+      wins: s.wins,
+      losses: s.losses,
+      winRate: Math.round((s.wins / s.games) * 100),
+      pointsScored: s.pointsScored,
+      pointsConceded: s.pointsConceded,
+      pointsDiff,
+      avgScored: Math.round((s.pointsScored / s.games) * 10) / 10,
+      avgConceded: Math.round((s.pointsConceded / s.games) * 10) / 10,
+      avgDiff: Math.round((pointsDiff / s.games) * 10) / 10,
+      placements: r.placements,
+      podiums: r.podiums,
+      podiumRate: s.tournaments > 0 ? Math.round((r.podiums / s.tournaments) * 100) : 0,
+      avgPosition: r.avgPosition,
+      runnerUps: r.placements[2],
+      closeGames: s.closeGames,
+      closeWins: s.closeWins,
+      closeLosses: s.closeLosses,
+      closeWinRate: s.closeGames > 0 ? Math.round((s.closeWins / s.closeGames) * 100) : 0,
+      maxWinStreak: s.maxWinStreak,
+      maxLossStreak: s.maxLossStreak,
+      rankingPoints: r.current,
+      matchPointsDelta: r.matchPointsDelta,
+      placementPointsTotal: r.placementPointsTotal,
+      eloDelta: r.current - 1000,
+      currentRank: rankById.get(p.id) || 0,
+    });
+  });
+
+  activePlayers.sort((a, b) => a.currentRank - b.currentRank);
+
+  const cleanPartners = new Map<string, ArenaRelationRow[]>();
+  partnersMatrix.forEach((m, pid) => {
+    cleanPartners.set(
+      pid,
+      Array.from(m.values()).sort(
+        (a, b) => b.games - a.games || b.winRate - a.winRate || b.wins - a.wins
+      )
+    );
+  });
+
+  const cleanRivals = new Map<string, ArenaRelationRow[]>();
+  rivalsMatrix.forEach((m, pid) => {
+    cleanRivals.set(
+      pid,
+      Array.from(m.values()).sort(
+        (a, b) => b.games - a.games || b.balance - a.balance || b.winRate - a.winRate
+      )
+    );
+  });
+
+  return {
+    mode,
+    periodValue,
+    periodLabel,
+    totalTournaments: filteredHistory.filter(t => filterValidMatches(t.matches || []).length > 0).length,
+    totalMatches,
+    ignoredEmptyMatches,
+    activePlayers,
+    timeline,
+    playerLedgers,
+    ledgersByTournament,
+    biggestBlowouts: [...blowoutCandidates].sort((a, b) => b.diff - a.diff || b.scoreWin - a.scoreWin).slice(0, 10),
+    closestMatches: [...blowoutCandidates].sort((a, b) => a.diff - b.diff || b.scoreWin - a.scoreWin).slice(0, 10),
+    partnersMatrix: cleanPartners,
+    rivalsMatrix: cleanRivals,
+  };
 };
 
 export const computePlayerRecap = (
@@ -511,7 +1063,9 @@ export const computePlayerRecap = (
 
   filteredHistory.forEach(t => {
     const tMatches =
-      t.matches?.filter(m => [...m.team1, ...m.team2].some(p => p.id === playerId)) || [];
+      filterValidMatches(t.matches || []).filter(m =>
+        [...m.team1, ...m.team2].some(p => p.id === playerId)
+      );
     if (tMatches.length === 0) return;
 
     totalTournaments += 1;

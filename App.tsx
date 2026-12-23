@@ -2,7 +2,7 @@
 // Version Note: Added support for infinite rounds in Sobe e Desce format.
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { Screen, Match, Player, Tournament, Location, CloudConfig } from './types';
-import { getSeason, getAllSeasons, calculateRankings } from './utils';
+import { getSeason, getAllSeasons, computeRankLedgerAndTimeline, computeAttendanceMap, filterValidMatches, isValidMatch } from './utils';
 import { Navigation } from './components/Navigation';
 import { PullToRefresh } from './components/PullToRefresh';
 import { HomeScreen } from './screens/HomeScreen';
@@ -10,6 +10,7 @@ import { ProfileScreen } from './screens/ProfileScreen';
 import { LiveGameScreen } from './screens/LiveGameScreen';
 import { TournamentResultsScreen } from './screens/TournamentResultsScreen';
 import { GlobalStatsScreen } from './screens/GlobalStatsScreen';
+import { ArenaScreen } from './screens/ArenaScreen';
 import { TeamSetupScreen } from './screens/TeamSetupScreen';
 import { PlayerListScreen } from './screens/PlayerListScreen';
 import { LocationManagerScreen } from './screens/LocationManagerScreen';
@@ -205,9 +206,30 @@ const App: React.FC = () => {
     }
   }, [players, locations, tournamentHistory, activeTournament, cloudConfig, isLoading]);
 
-  const playerRankings = useMemo(() => {
-    return calculateRankings(players, tournamentHistory, selectedSeason);
-  }, [players, tournamentHistory, selectedSeason]);
+  const finishedHistory = useMemo(
+    () => tournamentHistory.filter(t => t.status === 'finished'),
+    [tournamentHistory]
+  );
+
+  const seasonFinishedHistory = useMemo(
+    () =>
+      finishedHistory.filter(
+        t => selectedSeason === 'Global' || getSeason(t.date) === selectedSeason
+      ),
+    [finishedHistory, selectedSeason]
+  );
+
+  const seasonLedgerData = useMemo(
+    () => computeRankLedgerAndTimeline(players, seasonFinishedHistory, locations),
+    [players, seasonFinishedHistory, locations]
+  );
+
+  const globalLedgerData = useMemo(
+    () => computeRankLedgerAndTimeline(players, finishedHistory, locations),
+    [players, finishedHistory, locations]
+  );
+
+  const playerRankings = seasonLedgerData.rankings;
 
   const playersWithDynamicRanking = useMemo(() => {
     return players.map(p => {
@@ -216,6 +238,46 @@ const App: React.FC = () => {
         return { ...p, rankingPoints: pts, level: getL(pts) };
     });
   }, [players, playerRankings]);
+
+  const globalAttendanceMap = useMemo(
+    () => computeAttendanceMap(finishedHistory),
+    [finishedHistory]
+  );
+
+  const seasonAttendanceMap = useMemo(
+    () => computeAttendanceMap(seasonFinishedHistory),
+    [seasonFinishedHistory]
+  );
+
+  const playerMetricsMap = useMemo(() => {
+    const map = new Map<string, { podiums: number; wins: number; games: number; winRate: number }>();
+    players.forEach(p => {
+      const rank = playerRankings.get(p.id);
+      map.set(p.id, { podiums: rank?.podiums || 0, wins: 0, games: 0, winRate: 0 });
+    });
+    seasonFinishedHistory.forEach(t => {
+      filterValidMatches(t.matches || []).forEach(m => {
+        m.team1.forEach(p => {
+          const entry = map.get(p.id);
+          if (entry) {
+            entry.games += 1;
+            if (m.score1 > m.score2) entry.wins += 1;
+          }
+        });
+        m.team2.forEach(p => {
+          const entry = map.get(p.id);
+          if (entry) {
+            entry.games += 1;
+            if (m.score2 > m.score1) entry.wins += 1;
+          }
+        });
+      });
+    });
+    map.forEach(entry => {
+      entry.winRate = entry.games > 0 ? Math.round((entry.wins / entry.games) * 100) : 0;
+    });
+    return map;
+  }, [players, playerRankings, seasonFinishedHistory]);
 
   const handleNextRound = async () => {
     const nextRoundNumber = currentRound + 1;
@@ -350,6 +412,38 @@ const App: React.FC = () => {
     }
     setScreen(Screen.TOURNAMENT_RESULTS);
   };
+  const handleDeleteRound = async (round: number) => {
+    const roundMatches = matches.filter(m => m.round === round);
+    if (roundMatches.length === 0) return;
+    if (!window.confirm(`Apagar a Ronda ${round} (0–0)?`)) return;
+    const updatedMatches = matches.filter(m => m.round !== round);
+    setMatches(updatedMatches);
+    if (updatedMatches.length > 0) {
+      const nextMaxRound = Math.max(...updatedMatches.map(m => m.round));
+      setCurrentRound(nextMaxRound);
+    } else {
+      setCurrentRound(1);
+    }
+    if (activeTournament) {
+      const updatedTournament = { ...activeTournament, matches: updatedMatches };
+      setActiveTournament(updatedTournament);
+      await pushToCloud('tournaments', updatedTournament.id, updatedTournament);
+    }
+  };
+  const handleCleanEmptyMatches = async (tournamentId: string) => {
+    const target = tournamentHistory.find(t => t.id === tournamentId);
+    if (!target || !target.matches) return;
+    const cleanedMatches = target.matches.filter(isValidMatch);
+    const removedCount = target.matches.length - cleanedMatches.length;
+    if (removedCount === 0) return;
+    if (!window.confirm(`Remover ${removedCount} jogo(s) 0–0 deste torneio permanentemente?`)) return;
+    const updatedTournament: Tournament = { ...target, matches: cleanedMatches };
+    setTournamentHistory(prev => prev.map(t => (t.id === tournamentId ? updatedTournament : t)));
+    if (selectedHistoryTournament?.id === tournamentId) {
+      setSelectedHistoryTournament(updatedTournament);
+    }
+    await pushToCloud('tournaments', updatedTournament.id, updatedTournament);
+  };
   const handleDeleteTournament = async (id: string) => { 
     if (window.confirm('Apagar do histórico permanentemente?')) { 
       setTournamentHistory(prev => prev.filter(t => t.id !== id)); 
@@ -362,16 +456,17 @@ const App: React.FC = () => {
     if (isLoading) return <div className="h-screen flex flex-col items-center justify-center text-primary bg-background-dark"><span className="material-symbols-outlined animate-spin text-5xl mb-4">sync</span><p className="font-black uppercase tracking-widest text-xs">A carregar...</p></div>;
     
     switch (currentScreen) {
-      case Screen.HOME: return <HomeScreen setScreen={setScreen} activeTournament={activeTournament} players={playersWithDynamicRanking} locations={locations} onCreateTournament={handleCreateTournament} onAddPlayer={handleAddPlayer} onUpdateTournament={handleUpdateActiveTournament} onCancelTournament={handleCancelTournament} history={tournamentHistory.filter(t => t.status === 'finished')} onViewTournament={(t) => { setSelectedHistoryTournament(t); setScreen(Screen.HISTORY_DETAIL); }} selectedSeason={selectedSeason} availableSeasons={availableSeasons} onSelectSeason={setSelectedSeason} />;
-      case Screen.PROFILE: return <ProfileScreen playerId={selectedPlayerId} players={playersWithDynamicRanking} history={tournamentHistory.filter(t => t.status === 'finished' && (selectedSeason === 'Global' || getSeason(t.date) === selectedSeason))} fullHistory={tournamentHistory.filter(t => t.status === 'finished')} currentMatches={matches} locations={locations} setScreen={setScreen} onUpdatePlayer={handleUpdatePlayer} rankingHistory={selectedPlayerId ? playerRankings.get(selectedPlayerId)?.history : []} onViewTournament={(t) => { setSelectedHistoryTournament(t); setScreen(Screen.HISTORY_DETAIL); }} selectedSeason={selectedSeason} availableSeasons={availableSeasons} onSelectSeason={setSelectedSeason} />;
-      case Screen.LIVE_GAME: return <LiveGameScreen setScreen={setScreen} matches={matches.filter(m => m.round === currentRound)} updateMatchScore={updateMatchScore} onNextRound={handleNextRound} onFinishTournament={() => setScreen(Screen.TOURNAMENT_SUMMARY)} currentRound={currentRound} isSobeDesce={activeTournament?.format === 'sobe_desce_12'} />;
-      case Screen.TOURNAMENT_SUMMARY: return <TournamentSummaryScreen setScreen={setScreen} matches={matches} updateMatchScore={updateMatchScore} onFinish={handleFinishTournament} />;
-      case Screen.TOURNAMENT_RESULTS: return <TournamentResultsScreen setScreen={setScreen} matches={tournamentHistory[0]?.matches || []} players={playersWithDynamicRanking} />;
-      case Screen.GLOBAL_STATS: return <GlobalStatsScreen history={tournamentHistory.filter(t => t.status === 'finished' && (selectedSeason === 'Global' || getSeason(t.date) === selectedSeason))} players={playersWithDynamicRanking} onViewTournament={(t) => { setSelectedHistoryTournament(t); setScreen(Screen.HISTORY_DETAIL); }} onViewPlayer={(id) => { setSelectedPlayerId(id); setScreen(Screen.PROFILE); }} locations={locations} selectedSeason={selectedSeason} availableSeasons={availableSeasons} onSelectSeason={setSelectedSeason} />;
+      case Screen.HOME: return <HomeScreen setScreen={setScreen} activeTournament={activeTournament} players={playersWithDynamicRanking} locations={locations} onCreateTournament={handleCreateTournament} onAddPlayer={handleAddPlayer} onUpdateTournament={handleUpdateActiveTournament} onCancelTournament={handleCancelTournament} history={finishedHistory} onViewTournament={(t) => { setSelectedHistoryTournament(t); setScreen(Screen.HISTORY_DETAIL); }} selectedSeason={selectedSeason} availableSeasons={availableSeasons} onSelectSeason={setSelectedSeason} attendanceMap={globalAttendanceMap} />;
+      case Screen.PROFILE: return <ProfileScreen playerId={selectedPlayerId} players={playersWithDynamicRanking} history={seasonFinishedHistory} fullHistory={finishedHistory} currentMatches={matches} locations={locations} setScreen={setScreen} onUpdatePlayer={handleUpdatePlayer} rankingHistory={selectedPlayerId ? playerRankings.get(selectedPlayerId)?.history : []} pointLedger={selectedPlayerId ? seasonLedgerData.playerLedgers.get(selectedPlayerId) : []} onViewTournament={(t) => { setSelectedHistoryTournament(t); setScreen(Screen.HISTORY_DETAIL); }} selectedSeason={selectedSeason} availableSeasons={availableSeasons} onSelectSeason={setSelectedSeason} />;
+      case Screen.LIVE_GAME: return <LiveGameScreen setScreen={setScreen} matches={matches.filter(m => m.round === currentRound)} updateMatchScore={updateMatchScore} onNextRound={handleNextRound} onFinishTournament={() => setScreen(Screen.TOURNAMENT_SUMMARY)} onDeleteRound={handleDeleteRound} currentRound={currentRound} isSobeDesce={activeTournament?.format === 'sobe_desce_12'} />;
+      case Screen.TOURNAMENT_SUMMARY: return <TournamentSummaryScreen setScreen={setScreen} matches={matches} updateMatchScore={updateMatchScore} onFinish={handleFinishTournament} onDeleteRound={handleDeleteRound} />;
+      case Screen.TOURNAMENT_RESULTS: return <TournamentResultsScreen setScreen={setScreen} matches={tournamentHistory[0]?.matches || []} players={playersWithDynamicRanking} pointLedger={tournamentHistory[0] ? globalLedgerData.ledgersByTournament.get(tournamentHistory[0].id) || [] : []} />;
+      case Screen.GLOBAL_STATS: return <GlobalStatsScreen history={seasonFinishedHistory} players={playersWithDynamicRanking} onViewTournament={(t) => { setSelectedHistoryTournament(t); setScreen(Screen.HISTORY_DETAIL); }} onViewPlayer={(id) => { setSelectedPlayerId(id); setScreen(Screen.PROFILE); }} locations={locations} selectedSeason={selectedSeason} availableSeasons={availableSeasons} onSelectSeason={setSelectedSeason} />;
+      case Screen.ARENA: return <ArenaScreen players={playersWithDynamicRanking} fullHistory={finishedHistory} locations={locations} onViewPlayer={(id) => { setSelectedPlayerId(id); setScreen(Screen.PROFILE); }} onViewTournament={(t) => { setSelectedHistoryTournament(t); setScreen(Screen.HISTORY_DETAIL); }} selectedSeason={selectedSeason} availableSeasons={availableSeasons} onSelectSeason={setSelectedSeason} />;
       case Screen.TOURNAMENT_HISTORY: return <TournamentHistoryScreen history={tournamentHistory} locations={locations} players={playersWithDynamicRanking} onViewTournament={(t) => { setSelectedHistoryTournament(t); setScreen(Screen.HISTORY_DETAIL); }} onDeleteTournament={handleDeleteTournament} />;
-      case Screen.HISTORY_DETAIL: return selectedHistoryTournament ? <HistoryDetailScreen setScreen={setScreen} tournament={selectedHistoryTournament} locations={locations} players={playersWithDynamicRanking} onDeleteTournament={handleDeleteTournament} /> : null;
+      case Screen.HISTORY_DETAIL: return selectedHistoryTournament ? <HistoryDetailScreen setScreen={setScreen} tournament={selectedHistoryTournament} locations={locations} players={playersWithDynamicRanking} pointLedger={globalLedgerData.ledgersByTournament.get(selectedHistoryTournament.id) || []} onDeleteTournament={handleDeleteTournament} onCleanEmptyMatches={handleCleanEmptyMatches} /> : null;
       case Screen.TEAM_SETUP: return <TeamSetupScreen setScreen={setScreen} players={playersWithDynamicRanking.filter(p => activeTournament?.confirmedPlayerIds.includes(p.id))} onStartTournament={handleStartTournament} />;
-      case Screen.PLAYERS: return <PlayerListScreen setScreen={setScreen} players={playersWithDynamicRanking} onPlayerClick={(id) => { setSelectedPlayerId(id); setScreen(Screen.PROFILE); }} onAddPlayer={handleAddPlayer} onUpdatePlayer={handleUpdatePlayer} onDeletePlayer={handleDeletePlayer} selectedSeason={selectedSeason} availableSeasons={availableSeasons} onSelectSeason={setSelectedSeason} />;
+      case Screen.PLAYERS: return <PlayerListScreen setScreen={setScreen} players={playersWithDynamicRanking} onPlayerClick={(id) => { setSelectedPlayerId(id); setScreen(Screen.PROFILE); }} onAddPlayer={handleAddPlayer} onUpdatePlayer={handleUpdatePlayer} onDeletePlayer={handleDeletePlayer} selectedSeason={selectedSeason} availableSeasons={availableSeasons} onSelectSeason={setSelectedSeason} attendanceMap={seasonAttendanceMap} playerMetricsMap={playerMetricsMap} />;
       case Screen.LOCATIONS: return <LocationManagerScreen setScreen={setScreen} locations={locations} onAddLocation={handleAddLocation} onUpdateLocation={handleUpdateLocation} onDeleteLocation={handleDeleteLocation} history={tournamentHistory} />;
       case Screen.SETTINGS: return <SettingsScreen setScreen={setScreen} players={players} locations={locations} history={tournamentHistory} cloudConfig={cloudConfig} onUpdateCloudConfig={setCloudConfig} onImportData={(d) => { setPlayers(d.players); setLocations(d.locations); setTournamentHistory(d.history); }} onResetData={() => { localStorage.clear(); window.location.reload(); }} />;
       default: return null;
@@ -401,7 +496,7 @@ const App: React.FC = () => {
         <PullToRefresh onRefresh={refreshAllData}>
             {renderScreen()}
         </PullToRefresh>
-        {[Screen.HOME, Screen.PROFILE, Screen.GLOBAL_STATS, Screen.PLAYERS, Screen.SETTINGS, Screen.TOURNAMENT_HISTORY].includes(currentScreen) && <Navigation currentScreen={currentScreen} setScreen={setScreen} />}
+        {[Screen.HOME, Screen.PROFILE, Screen.GLOBAL_STATS, Screen.ARENA, Screen.PLAYERS, Screen.SETTINGS, Screen.TOURNAMENT_HISTORY].includes(currentScreen) && <Navigation currentScreen={currentScreen} setScreen={setScreen} />}
       </div>
     </div>
   );

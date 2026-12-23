@@ -1,7 +1,8 @@
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Screen, Tournament, Player, Location } from '../types';
 import { renderGlobalAvatar } from './ProfileScreen';
+import { filterValidMatches } from '../utils';
 
 interface HomeScreenProps {
   setScreen: (screen: Screen) => void;
@@ -17,6 +18,7 @@ interface HomeScreenProps {
   selectedSeason: string;
   availableSeasons: string[];
   onSelectSeason: (season: string) => void;
+  attendanceMap?: Map<string, number>;
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({ 
@@ -32,8 +34,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     onViewTournament,
     selectedSeason,
     availableSeasons,
-    onSelectSeason
+    onSelectSeason,
+    attendanceMap,
 }) => {
+  const sortedPlayersByAttendance = useMemo(() => {
+    return [...players].sort((a, b) => {
+      const attA = attendanceMap?.get(a.id) || 0;
+      const attB = attendanceMap?.get(b.id) || 0;
+      if (attB !== attA) return attB - attA;
+      const ptsDiff = (b.rankingPoints || 0) - (a.rankingPoints || 0);
+      if (ptsDiff !== 0) return ptsDiff;
+      return `${a.name} ${a.lastName || ''}`.localeCompare(`${b.name} ${b.lastName || ''}`);
+    });
+  }, [players, attendanceMap]);
   const [isCreating, setIsCreating] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [isManagingPlayers, setIsManagingPlayers] = useState(false);
@@ -88,7 +101,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       return season === selectedSeason;
   });
 
-  const displayGames = filteredHistory.reduce((acc, t) => acc + (t.matches?.length || 0), 0);
+  const displayGames = filteredHistory.reduce((acc, t) => acc + filterValidMatches(t.matches || []).length, 0);
   const displayHours = filteredHistory.reduce((acc, t) => acc + t.duration, 0);
 
   const locationUsage: Record<string, number> = {};
@@ -99,10 +112,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const favLocation = locations.find(l => l.id === favLocationId)?.name || 'N/A';
 
   const getWinnersOfTournament = (t: Tournament) => {
-    if (!t.matches || t.matches.length === 0) return null;
+    const validMatches = filterValidMatches(t.matches || []);
+    if (validMatches.length === 0) return null;
     
     const stats = new Map<string, { wins: number, diff: number, pids: string[] }>();
-    t.matches.forEach(m => {
+    validMatches.forEach(m => {
         const k1 = m.team1.map(p => p.id).sort().join('-');
         const k2 = m.team2.map(p => p.id).sort().join('-');
         if (!stats.has(k1)) stats.set(k1, { wins: 0, diff: 0, pids: m.team1.map(p => p.id) });
@@ -255,14 +269,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </div>
                 {!isEditing && (
                     <div className="space-y-3">
-                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Confirmados Iniciais ({selectedPlayers.length})</label>
+                        <div className="flex items-center justify-between">
+                          <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Confirmados Iniciais ({selectedPlayers.length})</label>
+                          <span className="text-[9px] text-gray-500">por presenças</span>
+                        </div>
                         <div className="grid grid-cols-4 gap-2">
-                            {players.map(p => (
-                                <button key={p.id} onClick={() => { if(selectedPlayers.includes(p.id)) setSelectedPlayers(selectedPlayers.filter(i => i !== p.id)); else setSelectedPlayers([...selectedPlayers, p.id]); }} className={`flex flex-col items-center p-2 rounded-xl border transition-all ${selectedPlayers.includes(p.id) ? 'bg-primary/20 border-primary' : 'bg-card-dark border-transparent opacity-60'}`}>
+                            {sortedPlayersByAttendance.map(p => {
+                              const pres = attendanceMap?.get(p.id) || 0;
+                              return (
+                                <button key={p.id} onClick={() => { if(selectedPlayers.includes(p.id)) setSelectedPlayers(selectedPlayers.filter(i => i !== p.id)); else setSelectedPlayers([...selectedPlayers, p.id]); }} className={`flex flex-col items-center p-2 rounded-xl border transition-all ${selectedPlayers.includes(p.id) ? 'bg-primary/20 border-primary' : 'bg-card-dark border-transparent opacity-70'}`}>
                                     {renderGlobalAvatar(p, 'size-8')}
                                     <span className="text-[9px] font-bold truncate w-full text-center mt-1">{p.nickname || p.name.split(' ')[0]}</span>
+                                    <span className="text-[8px] text-gray-400 tabular-nums">{pres} pres.</span>
                                 </button>
-                            ))}
+                              );
+                            })}
                         </div>
                     </div>
                 )}
@@ -292,13 +313,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     </header>
                     
                     <div className="flex-1 overflow-y-auto grid grid-cols-3 gap-3 pb-40 hide-scrollbar content-start">
-                        {players.filter(p => (p.nickname || p.name).toLowerCase().includes(playerSearchTerm.toLowerCase())).map(p => {
+                        {sortedPlayersByAttendance.filter(p => (p.nickname || p.name).toLowerCase().includes(playerSearchTerm.toLowerCase())).map(p => {
                             const isConfirmed = activeTournament.confirmedPlayerIds.includes(p.id);
+                            const pres = attendanceMap?.get(p.id) || 0;
                             return (
                                 <button 
                                     key={p.id} 
                                     onClick={() => togglePlayerInActiveTournament(p.id)} 
-                                    className={`aspect-square relative rounded-3xl border-2 flex flex-col items-center justify-center gap-2 p-2 transition-all duration-200 active:scale-95 ${
+                                    className={`aspect-square relative rounded-3xl border-2 flex flex-col items-center justify-center gap-1.5 p-2 transition-all duration-200 active:scale-95 ${
                                         isConfirmed 
                                         ? 'bg-primary/20 border-primary shadow-[0_0_15px_rgba(96,122,251,0.2)]' 
                                         : 'bg-card-dark border-white/5 hover:border-white/10'
@@ -310,12 +332,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                                         </div>
                                     )}
                                     
-                                    <div className={isConfirmed ? 'scale-110 transition-transform' : 'opacity-80 grayscale-[0.3]'}>
-                                        {renderGlobalAvatar(p, 'size-14')}
+                                    <div className={isConfirmed ? 'scale-105 transition-transform' : 'opacity-85'}>
+                                        {renderGlobalAvatar(p, 'size-12')}
                                     </div>
                                     
-                                    <span className={`text-[10px] font-black uppercase tracking-tight truncate w-full text-center leading-none ${isConfirmed ? 'text-white' : 'text-gray-500'}`}>
+                                    <span className={`text-[10px] font-black uppercase tracking-tight truncate w-full text-center leading-none ${isConfirmed ? 'text-white' : 'text-gray-400'}`}>
                                         {p.nickname || p.name.split(' ')[0]}
+                                    </span>
+                                    <span className="text-[8px] font-bold text-gray-500 tabular-nums leading-none">
+                                      {pres} pres.
                                     </span>
                                 </button>
                             );
@@ -330,14 +355,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </div>
             )}
             
-            <header className="flex justify-between items-start">
-                <div className="flex gap-3 items-center">
-                    <img src="/favicon.svg" className="w-14 h-14 object-contain" alt="Logo" />
+            <header className="flex justify-between items-start gap-2">
+                <div className="flex gap-3 items-center min-w-0">
+                    <img src="/favicon.svg" className="w-14 h-14 object-contain shrink-0" alt="Logo" />
                     <div>
                         <h1 className="text-3xl font-bold tracking-tight mb-1 leading-none">Padel <br/><span className="text-primary">Manager</span></h1>
                         <p className="text-slate-400 text-xs mt-1">{isLive ? 'Em direto!' : 'Fase de convocatória'}</p>
                     </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setScreen(Screen.SETTINGS)}
+                  aria-label="Configurações"
+                  className="min-w-[40px] min-h-[40px] rounded-xl bg-card-dark/80 border border-white/10 flex items-center justify-center text-gray-300 hover:text-white active:scale-95 transition-all shrink-0"
+                >
+                  <span className="material-symbols-outlined text-[20px]">settings</span>
+                </button>
             </header>
 
             {StatsSection}
@@ -417,15 +450,25 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   return (
     <div className="flex flex-col gap-6 p-4 pb-32 animate-fade-in min-h-screen">
-        <header className="flex justify-between items-start">
-            <div className="flex gap-3 items-center">
-                <img src="/favicon.svg" className="w-14 h-14 object-contain" alt="Logo" />
+        <header className="flex justify-between items-start gap-2">
+            <div className="flex gap-3 items-center min-w-0">
+                <img src="/favicon.svg" className="w-14 h-14 object-contain shrink-0" alt="Logo" />
                 <div>
                     <h1 className="text-3xl font-bold tracking-tight leading-none">Padel <br/><span className="text-primary">Manager</span></h1>
                     <p className="text-slate-400 text-xs mt-1">Pronto para o próximo jogo?</p>
                 </div>
             </div>
-            {SeasonSelector}
+            <div className="flex items-center gap-2 shrink-0">
+              {SeasonSelector}
+              <button
+                type="button"
+                onClick={() => setScreen(Screen.SETTINGS)}
+                aria-label="Configurações"
+                className="min-w-[40px] min-h-[40px] rounded-xl bg-card-dark/80 border border-white/10 flex items-center justify-center text-gray-300 hover:text-white active:scale-95 transition-all"
+              >
+                <span className="material-symbols-outlined text-[20px]">settings</span>
+              </button>
+            </div>
         </header>
 
         {StatsSection}

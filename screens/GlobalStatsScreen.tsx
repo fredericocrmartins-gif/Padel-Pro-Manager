@@ -6,6 +6,7 @@ import {
   getTournamentStandings,
   getPlacementBucket,
   getLatestPlayer as resolveLatestPlayer,
+  filterValidMatches,
 } from '../utils';
 
 interface GlobalStatsProps {
@@ -84,10 +85,11 @@ export const GlobalStatsScreen: React.FC<GlobalStatsProps> = ({ history = [], pl
   };
 
   const getWinnersOfTournament = (t: Tournament) => {
-    if (!t.matches || t.matches.length === 0) return null;
+    const validMatches = filterValidMatches(t.matches || []);
+    if (validMatches.length === 0) return null;
     
     const stats = new Map<string, { wins: number, diff: number, pids: string[] }>();
-    t.matches.forEach(m => {
+    validMatches.forEach(m => {
         const k1 = m.team1.map(p => p.id).sort().join('-');
         const k2 = m.team2.map(p => p.id).sort().join('-');
         if (!stats.has(k1)) stats.set(k1, { wins: 0, diff: 0, pids: m.team1.map(p => p.id) });
@@ -146,9 +148,10 @@ export const GlobalStatsScreen: React.FC<GlobalStatsProps> = ({ history = [], pl
       const tPlayers = new Set<string>();
       
       if (t.matches) {
+        const validMatches = filterValidMatches(t.matches);
         const teamResults = new Map<string, { wins: number, diff: number, ids: string[] }>();
 
-        t.matches.forEach(m => {
+        validMatches.forEach(m => {
           allMatches.push({ ...m, tournamentId: t.id, locationName });
           totalMatches++;
           totalPoints += (m.score1 + m.score2);
@@ -248,9 +251,10 @@ export const GlobalStatsScreen: React.FC<GlobalStatsProps> = ({ history = [], pl
     const matchUnbalanced = [...allMatches].sort((a,b) => Math.abs(b.score1 - b.score2) - Math.abs(a.score1 - a.score2));
 
     const tournamentEquilibrium = filteredHistory.map(t => {
-      const diffs = t.matches?.map(m => Math.abs(m.score1 - m.score2)) || [];
+      const valid = filterValidMatches(t.matches || []);
+      const diffs = valid.map(m => Math.abs(m.score1 - m.score2));
       const avgDiff = diffs.length > 0 ? diffs.reduce((a,b) => a+b, 0) / diffs.length : 99;
-      const totalPts = t.matches?.reduce((a,b) => a + b.score1 + b.score2, 0) || 0;
+      const totalPts = valid.reduce((a,b) => a + b.score1 + b.score2, 0);
       return { ...t, avgDiff, totalPts, locName: locations.find(l => l.id === t.locationId)?.name };
     }).sort((a,b) => a.avgDiff - b.avgDiff);
 

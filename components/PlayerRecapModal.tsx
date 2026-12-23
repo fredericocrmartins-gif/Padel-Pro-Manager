@@ -6,6 +6,7 @@ import {
   getAllCivilYears,
   getAllSeasons,
   getSeason,
+  getLevelRingClasses,
   computePlayerRecap,
   buildRecapShareText,
 } from '../utils';
@@ -70,6 +71,7 @@ const RecapAvatar: React.FC<{ player: Player; sizeClass?: string }> = ({
 }) => {
   const [imgError, setImgError] = useState(false);
   const usePlaceholder = !player.image || player.image.trim() === '' || imgError;
+  const ringCls = getLevelRingClasses(player.level, player.rankingPoints);
 
   useEffect(() => {
     setImgError(false);
@@ -79,7 +81,7 @@ const RecapAvatar: React.FC<{ player: Player; sizeClass?: string }> = ({
     const bgColor = player.backgroundColor || getColorForId(player.id);
     return (
       <div
-        className={`${sizeClass} rounded-full ${bgColor} flex items-center justify-center border-2 border-white/25 text-white shadow-xl shrink-0 relative overflow-hidden`}
+        className={`${sizeClass} rounded-full ${bgColor} flex items-center justify-center border-2 ${ringCls} text-white shadow-xl shrink-0 relative overflow-hidden`}
       >
         <span className="material-symbols-outlined absolute text-[320%] opacity-25 pointer-events-none rotate-[-15deg] translate-x-2 translate-y-2 select-none">
           sports_tennis
@@ -97,7 +99,7 @@ const RecapAvatar: React.FC<{ player: Player; sizeClass?: string }> = ({
       alt={`${player.name} Avatar`}
       referrerPolicy="no-referrer"
       onError={() => setImgError(true)}
-      className={`${sizeClass} rounded-full object-cover border-2 border-white/25 shadow-xl shrink-0`}
+      className={`${sizeClass} rounded-full object-cover border-2 ${ringCls} shadow-xl shrink-0`}
     />
   );
 };

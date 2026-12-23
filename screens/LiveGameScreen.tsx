@@ -2,6 +2,7 @@
 import React from 'react';
 import { Screen, Match } from '../types';
 import { renderGlobalAvatar } from './ProfileScreen';
+import { isValidMatch } from '../utils';
 
 interface LiveGameScreenProps {
   setScreen: (screen: Screen) => void;
@@ -9,6 +10,7 @@ interface LiveGameScreenProps {
   updateMatchScore: (matchId: string, team: 1 | 2, increment: boolean) => void;
   onNextRound: () => void;
   onFinishTournament: () => void;
+  onDeleteRound?: (round: number) => void;
   currentRound: number;
   isSobeDesce?: boolean;
 }
@@ -19,9 +21,11 @@ export const LiveGameScreen: React.FC<LiveGameScreenProps> = ({
     updateMatchScore, 
     onNextRound,
     onFinishTournament,
+    onDeleteRound,
     currentRound,
     isSobeDesce = false
 }) => {
+  const isRoundEmpty = matches.length > 0 && matches.every(m => !isValidMatch(m));
   
   if (matches.length === 0) {
       return (
@@ -109,6 +113,16 @@ export const LiveGameScreen: React.FC<LiveGameScreenProps> = ({
                     <span>TERMINAR TORNEIO</span>
                 </button>
             </>
+        )}
+        {currentRound > 1 && isRoundEmpty && onDeleteRound && (
+          <button
+            type="button"
+            onClick={() => onDeleteRound(currentRound)}
+            className="w-full bg-rose-500/10 border border-rose-500/25 text-rose-300 font-bold py-3.5 rounded-2xl flex items-center justify-center gap-2 text-xs active:scale-[0.98] transition-all"
+          >
+            <span className="material-symbols-outlined text-[18px]">delete</span>
+            <span>APAGAR RONDA {currentRound} VAZIA (0–0)</span>
+          </button>
         )}
       </div>
     </div>
