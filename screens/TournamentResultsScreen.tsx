@@ -2,28 +2,21 @@
 import React, { useMemo } from 'react';
 import { Screen, Match, Player } from '../types';
 import { renderGlobalAvatar } from './ProfileScreen';
+import { getTournamentStandings, getTournamentHighlights } from '../utils';
 
 interface ResultsProps {
   setScreen: (screen: Screen) => void;
   matches?: Match[];
+  players?: Player[];
 }
 
-export const TournamentResultsScreen: React.FC<ResultsProps> = ({ setScreen, matches = [] }) => {
+export const TournamentResultsScreen: React.FC<ResultsProps> = ({ setScreen, matches = [], players = [] }) => {
   
   const standings = useMemo(() => {
-    const stats = new Map<string, { id: string, teamName: string, wins: number, pointsDiff: number, players: Player[] }>();
-    const getStats = (team: Player[]) => {
-        const key = team.map(p => p.id).sort().join('-');
-        if (!stats.has(key)) stats.set(key, { id: key, teamName: team.map(p => p.nickname || p.name.split(' ')[0]).join(' & '), wins: 0, pointsDiff: 0, players: team });
-        return stats.get(key)!;
-    };
-    matches.forEach(m => {
-        const s1 = getStats(m.team1), s2 = getStats(m.team2);
-        s1.pointsDiff += (m.score1 - m.score2); s2.pointsDiff += (m.score2 - m.score1);
-        if (m.score1 > m.score2) s1.wins++; else if (m.score2 > m.score1) s2.wins++;
-    });
-    return Array.from(stats.values()).sort((a, b) => b.wins - a.wins || b.pointsDiff - a.pointsDiff);
-  }, [matches]);
+    return getTournamentStandings(matches, players);
+  }, [matches, players]);
+
+  const highlights = useMemo(() => getTournamentHighlights(matches), [matches]);
 
   const winner = standings[0];
 
@@ -44,7 +37,7 @@ export const TournamentResultsScreen: React.FC<ResultsProps> = ({ setScreen, mat
     standings.forEach((team, idx) => {
         const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : '🔹';
         const saldo = team.pointsDiff > 0 ? `+${team.pointsDiff}` : `${team.pointsDiff}`;
-        shareText += `${medal} ${team.teamName}\n   └ ${team.wins}V | ${saldo} pts\n`;
+        shareText += `${medal} ${team.teamName}\n   └ ${team.wins}V | ${saldo} | +${team.placementPoints} pts lugar\n`;
     });
 
     shareText += `\n🚀 _Gerado por Padel Pro Manager_`;
@@ -105,31 +98,56 @@ export const TournamentResultsScreen: React.FC<ResultsProps> = ({ setScreen, mat
             </section>
         )}
 
-        <div className="w-full bg-card-dark rounded-3xl p-6 shadow-xl border border-white/5 mb-8">
-            <header className="grid grid-cols-[3rem_1fr_3rem_3rem] gap-2 pb-4 border-b border-white/10 mb-4">
+        <div className="w-full bg-card-dark rounded-3xl p-5 shadow-xl border border-white/5 mb-6 tabular-nums">
+            <header className="grid grid-cols-[2.2rem_1fr_2rem_2.6rem_3rem] gap-1.5 pb-4 border-b border-white/10 mb-4">
                 <div className="text-center text-[9px] font-black text-gray-500 uppercase tracking-widest">Pos</div>
-                <div className="text-left pl-2 text-[9px] font-black text-gray-500 uppercase tracking-widest">Equipa</div>
+                <div className="text-left pl-1 text-[9px] font-black text-gray-500 uppercase tracking-widest">Equipa</div>
                 <div className="text-center text-[9px] font-black text-gray-500 uppercase tracking-widest">V</div>
-                <div className="text-right text-[9px] font-black text-gray-500 uppercase tracking-widest">DP</div>
+                <div className="text-center text-[9px] font-black text-gray-500 uppercase tracking-widest">DP</div>
+                <div className="text-right text-[9px] font-black text-amber-400 uppercase tracking-widest">Pts</div>
             </header>
             
-            <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-3.5">
                 {standings.map((team, idx) => (
-                    <div key={idx} className="grid grid-cols-[3rem_1fr_3rem_3rem] gap-2 items-center">
+                    <div key={team.id} className="grid grid-cols-[2.2rem_1fr_2rem_2.6rem_3rem] gap-1.5 items-center">
                         <div className="flex justify-center">
-                            <div className={`flex items-center justify-center size-8 rounded-xl font-black text-xs ${idx === 0 ? 'bg-primary text-background-dark shadow-lg' : 'bg-white/5 text-gray-400'}`}>
+                            <div className={`flex items-center justify-center size-7 rounded-xl font-black text-xs ${idx === 0 ? 'bg-primary text-background-dark shadow-lg' : 'bg-white/5 text-gray-400'}`}>
                                 {idx + 1}
                             </div>
                         </div>
-                        <div className="pl-2 truncate font-black text-white text-sm">{team.teamName}</div>
-                        <div className="text-center font-black text-white text-sm">{team.wins}</div>
-                        <div className={`text-right font-black text-sm ${team.pointsDiff > 0 ? 'text-primary' : team.pointsDiff === 0 ? 'text-gray-500' : 'text-red-400'}`}>
+                        <div className="pl-1 truncate font-black text-white text-xs">{team.teamName}</div>
+                        <div className="text-center font-black text-white text-xs">{team.wins}</div>
+                        <div className={`text-center font-black text-xs ${team.pointsDiff > 0 ? 'text-primary' : team.pointsDiff === 0 ? 'text-gray-500' : 'text-red-400'}`}>
                             {team.pointsDiff > 0 ? '+' : ''}{team.pointsDiff}
+                        </div>
+                        <div className={`text-right font-black text-xs ${team.placementPoints > 0 ? 'text-amber-400' : 'text-gray-500'}`}>
+                            +{team.placementPoints}
                         </div>
                     </div>
                 ))}
             </div>
         </div>
+
+        {highlights.totalMatches > 0 && (
+          <div className="grid grid-cols-3 gap-2.5 mb-8 tabular-nums">
+            <div className="bg-card-dark rounded-2xl p-3 border border-white/5 text-center">
+              <p className="text-[10px] text-gray-400">Pontos Totais</p>
+              <p className="text-base font-black text-white mt-0.5">{highlights.totalPoints}</p>
+            </div>
+            <div className="bg-card-dark rounded-2xl p-3 border border-white/5 text-center">
+              <p className="text-[10px] text-gray-400">+ Renhido</p>
+              <p className="text-base font-black text-emerald-400 mt-0.5">
+                {highlights.closestMatch ? `${highlights.closestMatch.score1}-${highlights.closestMatch.score2}` : '—'}
+              </p>
+            </div>
+            <div className="bg-card-dark rounded-2xl p-3 border border-white/5 text-center">
+              <p className="text-[10px] text-gray-400">+ Desequil.</p>
+              <p className="text-base font-black text-rose-400 mt-0.5">
+                {highlights.biggestBlowout ? `${highlights.biggestBlowout.score1}-${highlights.biggestBlowout.score2}` : '—'}
+              </p>
+            </div>
+          </div>
+        )}
 
         <footer className="space-y-4">
             <button 

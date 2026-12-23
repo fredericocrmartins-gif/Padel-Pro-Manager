@@ -57,6 +57,53 @@
       input:focus, select:focus, textarea:focus {
         outline: none;
       }
+
+      /* Animações suaves (compositor-only) */
+      @keyframes fadeIn {
+        from { opacity: 0; }
+        to { opacity: 1; }
+      }
+      @keyframes fadeInUp {
+        from { opacity: 0; transform: translateY(16px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      @keyframes recapSlideIn {
+        from { opacity: 0; transform: translateY(20px) scale(0.97); }
+        to { opacity: 1; transform: translateY(0) scale(1); }
+      }
+      @keyframes recapPop {
+        0% { opacity: 0; transform: scale(0.7); }
+        70% { opacity: 1; transform: scale(1.06); }
+        100% { opacity: 1; transform: scale(1); }
+      }
+      @keyframes recapProgress {
+        from { transform: scaleX(0); }
+        to { transform: scaleX(1); }
+      }
+      @keyframes recapFloat {
+        0%, 100% { transform: translateY(0px) rotate(0deg); }
+        50% { transform: translateY(-10px) rotate(8deg); }
+      }
+
+      .animate-fade-in { animation: fadeIn 0.25s ease-out both; }
+      .animate-fade-in-up { animation: fadeInUp 0.35s cubic-bezier(0.16, 1, 0.3, 1) both; }
+      .animate-recap-in { animation: recapSlideIn 0.45s cubic-bezier(0.16, 1, 0.3, 1) both; }
+      .animate-recap-pop { animation: recapPop 0.55s cubic-bezier(0.16, 1, 0.3, 1) both; }
+      .animate-recap-float { animation: recapFloat 3.6s ease-in-out infinite; }
+      .recap-delay-1 { animation-delay: 80ms; }
+      .recap-delay-2 { animation-delay: 160ms; }
+      .recap-delay-3 { animation-delay: 240ms; }
+      .recap-delay-4 { animation-delay: 320ms; }
+
+      @media (prefers-reduced-motion: reduce) {
+        .animate-fade-in,
+        .animate-fade-in-up,
+        .animate-recap-in,
+        .animate-recap-pop,
+        .animate-recap-float {
+          animation: none !important;
+        }
+      }
     </style>
   <script type="importmap">
 {

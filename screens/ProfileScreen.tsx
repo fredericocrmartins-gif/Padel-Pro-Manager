@@ -1,7 +1,15 @@
 
 import React, { useMemo, useState, useEffect } from 'react';
-import { Screen, Player, Tournament, Match } from '../types';
-import { calculateRankings, getPreviousSeason } from '../utils';
+import { Screen, Player, Tournament, Match, Location } from '../types';
+import {
+  calculateRankings,
+  getPreviousSeason,
+  getTournamentStandings,
+  createEmptyPlacements,
+  getPlacementBucket,
+  PLACEMENT_POINTS_RULES,
+} from '../utils';
+import { PlayerRecapModal } from '../components/PlayerRecapModal';
 
 interface ProfileProps {
   playerId: string | null;
@@ -9,6 +17,7 @@ interface ProfileProps {
   history: Tournament[];
   fullHistory?: Tournament[];
   currentMatches: Match[];
+  locations?: Location[];
   setScreen: (screen: Screen) => void;
   onUpdatePlayer?: (player: Player) => void;
   rankingHistory?: { date: string, points: number, level: string }[];
@@ -66,9 +75,10 @@ export const renderGlobalAvatar = (p: { id: string, name: string, lastName?: str
   );
 };
 
-export const ProfileScreen: React.FC<ProfileProps> = ({ playerId, players, history, fullHistory = [], setScreen, onUpdatePlayer, rankingHistory = [], onViewTournament, selectedSeason, availableSeasons, onSelectSeason }) => {
+export const ProfileScreen: React.FC<ProfileProps> = ({ playerId, players, history, fullHistory = [], locations = [], setScreen, onUpdatePlayer, rankingHistory = [], onViewTournament, selectedSeason, availableSeasons, onSelectSeason }) => {
   const [activeTab, setActiveTab] = useState<TabType>('overview');
   const [isEditing, setIsEditing] = useState(false);
+  const [showRecap, setShowRecap] = useState(false);
   const [drillDown, setDrillDown] = useState<{ title: string; type: 'matches' | 'tournaments'; items: any[] } | null>(null);
   
   const [activePerfIndex, setActivePerfIndex] = useState<number | null>(null);
@@ -106,6 +116,9 @@ export const ProfileScreen: React.FC<ProfileProps> = ({ playerId, players, histo
 
     let pointsScored = 0;
     let pointsConceded = 0;
+    const placements = createEmptyPlacements();
+    let positionSum = 0;
+    let placedTournaments = 0;
 
     const finishedHistory = history.filter(t => t.status === 'finished');
 
@@ -114,23 +127,18 @@ export const ProfileScreen: React.FC<ProfileProps> = ({ playerId, players, histo
         if (tMatches.length > 0) {
             myTournaments.push(t);
             
-            const teamResults = new Map<string, { wins: number, diff: number, pids: string[] }>();
-            t.matches?.forEach(m => {
-                const k1 = m.team1.map(p => p.id).sort().join('-');
-                const k2 = m.team2.map(p => p.id).sort().join('-');
-                
-                if (!teamResults.has(k1)) teamResults.set(k1, { wins: 0, diff: 0, pids: m.team1.map(p => p.id) });
-                if (!teamResults.has(k2)) teamResults.set(k2, { wins: 0, diff: 0, pids: m.team2.map(p => p.id) });
-                
-                const tr1 = teamResults.get(k1)!; tr1.diff += (m.score1 - m.score2);
-                const tr2 = teamResults.get(k2)!; tr2.diff += (m.score2 - m.score1);
+            const standings = getTournamentStandings(t.matches || []);
+            const myBestStanding = standings
+              .filter(s => s.playerIds.includes(playerId))
+              .sort((a, b) => a.position - b.position)[0];
 
-                if (m.score1 > m.score2) tr1.wins++;
-                else if (m.score2 > m.score1) tr2.wins++;
-            });
-            const sortedResults = Array.from(teamResults.values()).sort((a,b) => b.wins - a.wins || b.diff - a.diff);
-            const winnersIds = sortedResults.length > 0 ? sortedResults[0].pids : [];
-            if (winnersIds.includes(playerId)) myWonTournaments.push(t);
+            if (myBestStanding) {
+              const bucket = getPlacementBucket(myBestStanding.position);
+              placements[bucket] += 1;
+              positionSum += myBestStanding.position;
+              placedTournaments += 1;
+              if (myBestStanding.position === 1) myWonTournaments.push(t);
+            }
 
             tMatches.forEach(m => {
                 myMatches.push({ ...m, date: t.date });
@@ -189,21 +197,31 @@ export const ProfileScreen: React.FC<ProfileProps> = ({ playerId, players, histo
         }
     });
 
+    const podiums = placements[1] + placements[2] + placements[3];
+    const totalGames = myMatches.length;
+
     return {
-        totalMatches: myMatches.length,
+        totalMatches: totalGames,
         totalWins: myWonMatches.length,
-        winRate: myMatches.length > 0 ? Math.round((myWonMatches.length / myMatches.length) * 100) : 0,
+        winRate: totalGames > 0 ? Math.round((myWonMatches.length / totalGames) * 100) : 0,
         myTournaments,
         myWonTournaments,
         myMatches: sortedMatches,
         pointsScored,
         pointsConceded,
+        avgPointsScored: totalGames > 0 ? Math.round((pointsScored / totalGames) * 10) / 10 : 0,
+        avgPointsConceded: totalGames > 0 ? Math.round((pointsConceded / totalGames) * 10) / 10 : 0,
+        avgPointsDiff: totalGames > 0 ? Math.round(((pointsScored - pointsConceded) / totalGames) * 10) / 10 : 0,
+        placements,
+        podiums,
+        podiumRate: placedTournaments > 0 ? Math.round((podiums / placedTournaments) * 100) : 0,
+        avgPosition: placedTournaments > 0 ? Math.round((positionSum / placedTournaments) * 10) / 10 : null,
         maxWinStreak,
         partners: Array.from(partners.values()).sort((a,b) => b.wins - a.wins || b.games - a.games),
         victims: rivalsList.filter(r => r.balance > 0).sort((a,b) => b.balance - a.balance).slice(0, 10),
         blackBeasts: rivalsList.filter(r => r.balance < 0).sort((a,b) => a.balance - b.balance).slice(0, 10)
     };
-  }, [playerId, history]);
+  }, [playerId, history, players]);
 
   const comparisonStats = useMemo(() => {
     if (!playerId || !selectedSeason || !fullHistory || fullHistory.length === 0) return null;
@@ -231,11 +249,20 @@ export const ProfileScreen: React.FC<ProfileProps> = ({ playerId, players, histo
 
     const currentPoints = player?.rankingPoints || 1000;
     const currentRankingsMap = calculateRankings(players, fullHistory, selectedSeason);
+    const currentRankingData = currentRankingsMap.get(playerId);
     const currentArray = Array.from(currentRankingsMap.entries()).sort((a,b) => b[1].current - a[1].current);
     const currentPosition = currentArray.findIndex(r => r[0] === playerId) + 1;
 
     return {
-        globalPoints, globalPosition, prevSeasonPoints, prevSeasonPosition, prevSeasonName, currentPosition, currentPoints
+        globalPoints,
+        globalPosition,
+        prevSeasonPoints,
+        prevSeasonPosition,
+        prevSeasonName,
+        currentPosition,
+        currentPoints,
+        matchPointsDelta: currentRankingData?.matchPointsDelta || 0,
+        placementPointsTotal: currentRankingData?.placementPointsTotal || 0,
     };
   }, [playerId, selectedSeason, fullHistory, players, player]);
 
@@ -426,6 +453,13 @@ export const ProfileScreen: React.FC<ProfileProps> = ({ playerId, players, histo
             <span className="text-gray-600 text-[10px]">•</span>
             <p className="text-primary text-[10px] font-bold uppercase tracking-widest">{player.hand || 'Destro'}</p>
         </div>
+        <button
+          onClick={() => setShowRecap(true)}
+          className="mt-4 min-h-[44px] px-5 rounded-2xl bg-gradient-to-r from-primary to-indigo-500 text-white font-black text-xs tracking-wide flex items-center gap-2 shadow-lg shadow-primary/25 active:scale-95 transition-transform"
+        >
+          <span className="material-symbols-outlined text-lg">auto_stories</span>
+          <span className="whitespace-nowrap">Ver Recap do Ano / Época</span>
+        </button>
       </header>
 
       <div className="px-4">
@@ -468,20 +502,70 @@ export const ProfileScreen: React.FC<ProfileProps> = ({ playerId, players, histo
                   <div className="grid grid-cols-3 gap-3">
                     <div className="bg-card-dark border border-white/5 p-4 rounded-2xl flex flex-col items-center shadow-sm">
                         <span className="material-symbols-outlined text-primary text-xl mb-1">local_fire_department</span>
-                        <span className="text-xl font-black text-white">{stats.maxWinStreak}</span>
+                        <span className="text-xl font-black text-white tabular-nums">{stats.maxWinStreak}</span>
                         <span className="text-[8px] text-gray-500 uppercase font-bold">Streak Max</span>
                     </div>
                     <div className="bg-card-dark border border-white/5 p-4 rounded-2xl flex flex-col items-center shadow-sm">
                         <span className="material-symbols-outlined text-yellow-500 text-xl mb-1">emoji_events</span>
-                        <span className="text-xl font-black text-white">{stats.myWonTournaments.length}</span>
+                        <span className="text-xl font-black text-white tabular-nums">{stats.myWonTournaments.length}</span>
                         <span className="text-[8px] text-gray-500 uppercase font-bold">Títulos</span>
                     </div>
                     <div className="bg-card-dark border border-white/5 p-4 rounded-2xl flex flex-col items-center shadow-sm">
                         <span className="material-symbols-outlined text-blue-400 text-xl mb-1">event_available</span>
-                        <span className="text-xl font-black text-white">{stats.myTournaments.length}</span>
+                        <span className="text-xl font-black text-white tabular-nums">{stats.myTournaments.length}</span>
                         <span className="text-[8px] text-gray-500 uppercase font-bold">Presença</span>
                     </div>
                   </div>
+
+                  {/* Distribuição de Lugares & Pódios */}
+                  <div className="bg-card-dark p-5 rounded-3xl border border-white/5 space-y-4 shadow-sm">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-[10px] font-black text-primary uppercase tracking-widest">Classificações</p>
+                        <h3 className="text-sm font-black text-white">Lugares & Pódios</h3>
+                      </div>
+                      <div className="text-right tabular-nums">
+                        <p className="text-xs font-black text-amber-400">{stats.podiums} pódios ({stats.podiumRate}%)</p>
+                        {stats.avgPosition !== null && (
+                          <p className="text-[10px] text-gray-400">Média {stats.avgPosition}.º lugar</p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-6 gap-1.5 tabular-nums">
+                      {[
+                        { label: '1.º', count: stats.placements[1], color: 'text-amber-400', bg: 'bg-amber-400/10 border-amber-400/20' },
+                        { label: '2.º', count: stats.placements[2], color: 'text-slate-200', bg: 'bg-slate-200/10 border-slate-200/20' },
+                        { label: '3.º', count: stats.placements[3], color: 'text-orange-400', bg: 'bg-orange-400/10 border-orange-400/20' },
+                        { label: '4.º', count: stats.placements[4], color: 'text-primary', bg: 'bg-primary/10 border-primary/20' },
+                        { label: '5.º', count: stats.placements[5], color: 'text-cyan-400', bg: 'bg-cyan-400/10 border-cyan-400/20' },
+                        { label: '6.º+', count: stats.placements[6], color: 'text-gray-400', bg: 'bg-white/5 border-white/10' },
+                      ].map(item => (
+                        <div key={item.label} className={`rounded-xl border py-2.5 flex flex-col items-center ${item.bg}`}>
+                          <span className={`text-[10px] font-bold ${item.color}`}>{item.label}</span>
+                          <span className="text-base font-black text-white mt-0.5">{item.count}</span>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 pt-2 border-t border-white/5 text-center tabular-nums">
+                      <div>
+                        <p className="text-[10px] text-gray-400">Pts / Jogo</p>
+                        <p className="text-sm font-black text-emerald-400">{stats.avgPointsScored}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-gray-400">Sofr. / Jogo</p>
+                        <p className="text-sm font-black text-rose-400">{stats.avgPointsConceded}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-gray-400">Saldo / Jogo</p>
+                        <p className={`text-sm font-black ${stats.avgPointsDiff >= 0 ? 'text-primary' : 'text-rose-400'}`}>
+                          {stats.avgPointsDiff > 0 ? `+${stats.avgPointsDiff}` : stats.avgPointsDiff}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
                   {renderPerformanceChart()}
               </div>
           )}
@@ -495,7 +579,7 @@ export const ProfileScreen: React.FC<ProfileProps> = ({ playerId, players, histo
                           <div className="bg-card-dark p-4 rounded-3xl border border-white/5 shadow-sm">
                               <p className="text-[9px] font-black text-gray-500 uppercase tracking-widest mb-1">Global (Carreira)</p>
                               <div className="flex items-end gap-2">
-                                  <span className="text-xl font-black text-white">{comparisonStats.globalPoints} <span className="text-xs text-gray-500 font-bold">pts</span></span>
+                                  <span className="text-xl font-black text-white tabular-nums">{comparisonStats.globalPoints} <span className="text-xs text-gray-500 font-bold">pts</span></span>
                                   <span className="text-xs font-bold text-primary mb-0.5">{comparisonStats.globalPosition}º lugar</span>
                               </div>
                           </div>
@@ -503,7 +587,7 @@ export const ProfileScreen: React.FC<ProfileProps> = ({ playerId, players, histo
                               <div className="bg-card-dark p-4 rounded-3xl border border-white/5 shadow-sm">
                                   <p className="text-[9px] font-black text-gray-500 uppercase tracking-widest mb-1">Época {comparisonStats.prevSeasonName}</p>
                                   <div className="flex items-end gap-2">
-                                      <span className="text-xl font-black text-white">{comparisonStats.prevSeasonPoints} <span className="text-xs text-gray-500 font-bold">pts</span></span>
+                                      <span className="text-xl font-black text-white tabular-nums">{comparisonStats.prevSeasonPoints} <span className="text-xs text-gray-500 font-bold">pts</span></span>
                                       <span className="text-xs font-bold text-gray-400 mb-0.5">{comparisonStats.prevSeasonPosition}º lugar</span>
                                   </div>
                               </div>
@@ -511,13 +595,39 @@ export const ProfileScreen: React.FC<ProfileProps> = ({ playerId, players, histo
                       </div>
                   )}
 
-                  <div className="bg-primary/10 p-5 rounded-3xl border border-primary/20">
-                      <p className="text-[10px] font-black text-primary uppercase tracking-widest mb-2">Sistema de Pontuação</p>
-                      <ul className="space-y-2">
-                          <li className="flex items-center gap-2 text-[10px] text-gray-300"><span className="size-1 bg-primary rounded-full"></span> Vitória em Jogo: +20 pts</li>
-                          <li className="flex items-center gap-2 text-[10px] text-gray-300"><span className="size-1 bg-primary rounded-full"></span> Vitória em Torneio: +50 pts</li>
-                          <li className="flex items-center gap-2 text-[10px] text-gray-300"><span className="size-1 bg-primary rounded-full"></span> Derrota em Jogo: -12 pts</li>
-                      </ul>
+                  {comparisonStats && (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="bg-card-dark p-4 rounded-3xl border border-white/5 shadow-sm tabular-nums">
+                        <p className="text-[10px] font-bold text-gray-400 mb-1">Bónus de Lugar</p>
+                        <p className="text-xl font-black text-amber-400">+{comparisonStats.placementPointsTotal} pts</p>
+                        <p className="text-[10px] text-gray-500">pela classificação final</p>
+                      </div>
+                      <div className="bg-card-dark p-4 rounded-3xl border border-white/5 shadow-sm tabular-nums">
+                        <p className="text-[10px] font-bold text-gray-400 mb-1">Saldo em Jogos</p>
+                        <p className={`text-xl font-black ${comparisonStats.matchPointsDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {comparisonStats.matchPointsDelta >= 0 ? '+' : ''}{comparisonStats.matchPointsDelta} pts
+                        </p>
+                        <p className="text-[10px] text-gray-500">vitórias e derrotas</p>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="bg-primary/10 p-5 rounded-3xl border border-primary/20 space-y-3">
+                      <p className="text-[10px] font-black text-primary uppercase tracking-widest">Sistema de Pontuação</p>
+                      <div className="flex items-center justify-between text-xs text-gray-200 border-b border-white/10 pb-2 tabular-nums">
+                          <span>Por jogo</span>
+                          <span className="font-bold">Vitória +20 · Derrota -12</span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 tabular-nums">
+                        {PLACEMENT_POINTS_RULES.map(rule => (
+                          <div key={rule.position} className="flex items-center justify-between text-[11px] text-gray-300">
+                            <span>{rule.short} lugar</span>
+                            <span className={`font-black ${rule.points > 0 ? 'text-amber-400' : 'text-gray-500'}`}>
+                              +{rule.points} pts
+                            </span>
+                          </div>
+                        ))}
+                      </div>
                   </div>
               </div>
           )}
@@ -789,6 +899,17 @@ export const ProfileScreen: React.FC<ProfileProps> = ({ playerId, players, histo
                   )}
               </div>
           </div>
+      )}
+
+      {showRecap && playerId && (
+        <PlayerRecapModal
+          playerId={playerId}
+          players={players}
+          fullHistory={fullHistory.length > 0 ? fullHistory : history}
+          locations={locations}
+          initialSeason={selectedSeason}
+          onClose={() => setShowRecap(false)}
+        />
       )}
     </div>
   );

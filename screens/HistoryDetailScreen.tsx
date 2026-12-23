@@ -2,6 +2,7 @@
 import React, { useMemo } from 'react';
 import { Screen, Tournament, Match, Player, Location } from '../types';
 import { renderGlobalAvatar } from './ProfileScreen';
+import { getTournamentStandings, getTournamentHighlights } from '../utils';
 
 interface HistoryDetailProps {
   setScreen: (screen: Screen) => void;
@@ -23,24 +24,10 @@ export const HistoryDetailScreen: React.FC<HistoryDetailProps> = ({ setScreen, t
   }, [tournament.confirmedPlayerIds, players]);
 
   const standings = useMemo(() => {
-    const stats = new Map<string, { id: string, teamName: string, wins: number, gamesPlayed: number, pointsDiff: number, players: Player[] }>();
-    const getStats = (team: Player[]) => {
-        const key = team.map(p => p.id).sort().join('-');
-        if (!stats.has(key)) stats.set(key, { id: key, teamName: team.map(p => p.nickname || p.name.split(' ')[0]).join(' & '), wins: 0, gamesPlayed: 0, pointsDiff: 0, players: team });
-        return stats.get(key)!;
-    };
-    matches.forEach(m => {
-        const s1 = getStats(m.team1); const s2 = getStats(m.team2);
-        
-        // Incrementar jogos jogados
-        s1.gamesPlayed += 1;
-        s2.gamesPlayed += 1;
+    return getTournamentStandings(matches, players);
+  }, [matches, players]);
 
-        s1.pointsDiff += (m.score1 - m.score2); s2.pointsDiff += (m.score2 - m.score1);
-        if (m.score1 > m.score2) s1.wins += 1; else if (m.score2 > m.score1) s2.wins += 1;
-    });
-    return Array.from(stats.values()).sort((a, b) => b.wins - a.wins || b.pointsDiff - a.pointsDiff);
-  }, [matches]);
+  const highlights = useMemo(() => getTournamentHighlights(matches), [matches]);
 
   const rounds = Array.from(new Set(matches.map(m => m.round))).sort((a: number, b: number) => a - b);
 
@@ -58,7 +45,7 @@ export const HistoryDetailScreen: React.FC<HistoryDetailProps> = ({ setScreen, t
     
     shareText += `--- CLASSIFICAÇÃO ---\n`;
     standings.forEach((team, idx) => {
-        shareText += `${idx + 1}º ${team.teamName} (${team.wins}V/${team.gamesPlayed - team.wins}D)\n`;
+        shareText += `${idx + 1}º ${team.teamName} (${team.wins}V/${team.gamesPlayed - team.wins}D | +${team.placementPoints} pts)\n`;
     });
 
     shareText += `\n--- JOGOS ---\n`;
@@ -150,17 +137,49 @@ export const HistoryDetailScreen: React.FC<HistoryDetailProps> = ({ setScreen, t
                     </div>
 
                     <div className="flex gap-4 w-full justify-center">
-                        <div className="flex flex-col items-center bg-black/20 px-4 py-2 rounded-2xl border border-white/5 min-w-[80px]">
+                        <div className="flex flex-col items-center bg-black/20 px-4 py-2 rounded-2xl border border-white/5 min-w-[80px] tabular-nums">
                             <span className="text-lg font-black text-white">{standings[0].wins}</span>
                             <span className="text-[8px] font-bold text-gray-500 uppercase">Vitórias</span>
                         </div>
-                        <div className="flex flex-col items-center bg-black/20 px-4 py-2 rounded-2xl border border-white/5 min-w-[80px]">
+                        <div className="flex flex-col items-center bg-black/20 px-4 py-2 rounded-2xl border border-white/5 min-w-[80px] tabular-nums">
                             <span className="text-lg font-black text-primary">+{standings[0].pointsDiff}</span>
                             <span className="text-[8px] font-bold text-gray-500 uppercase">Saldo</span>
+                        </div>
+                        <div className="flex flex-col items-center bg-black/20 px-4 py-2 rounded-2xl border border-white/5 min-w-[80px] tabular-nums">
+                            <span className="text-lg font-black text-amber-400">+{standings[0].placementPoints}</span>
+                            <span className="text-[8px] font-bold text-gray-500 uppercase">Bónus</span>
                         </div>
                     </div>
                 </div>
             </section>
+        )}
+
+        {highlights.totalMatches > 0 && (
+          <section className="grid grid-cols-3 gap-2.5 tabular-nums">
+            <div className="bg-card-dark rounded-2xl p-3 border border-white/5 text-center">
+              <p className="text-[10px] text-gray-400">Pontos</p>
+              <p className="text-base font-black text-white mt-0.5">{highlights.totalPoints}</p>
+              <p className="text-[9px] text-gray-500">{highlights.avgPointsPerMatch}/jogo</p>
+            </div>
+            <div className="bg-card-dark rounded-2xl p-3 border border-white/5 text-center">
+              <p className="text-[10px] text-gray-400">+ Renhido</p>
+              <p className="text-base font-black text-emerald-400 mt-0.5">
+                {highlights.closestMatch ? `${highlights.closestMatch.score1}-${highlights.closestMatch.score2}` : '—'}
+              </p>
+              <p className="text-[9px] text-gray-500">
+                {highlights.closestMatch ? `Ronda ${highlights.closestMatch.round}` : ''}
+              </p>
+            </div>
+            <div className="bg-card-dark rounded-2xl p-3 border border-white/5 text-center">
+              <p className="text-[10px] text-gray-400">+ Desequil.</p>
+              <p className="text-base font-black text-rose-400 mt-0.5">
+                {highlights.biggestBlowout ? `${highlights.biggestBlowout.score1}-${highlights.biggestBlowout.score2}` : '—'}
+              </p>
+              <p className="text-[9px] text-gray-500">
+                {highlights.biggestBlowout ? `Ronda ${highlights.biggestBlowout.round}` : ''}
+              </p>
+            </div>
+          </section>
         )}
 
         <div className="space-y-8">
@@ -217,16 +236,17 @@ export const HistoryDetailScreen: React.FC<HistoryDetailProps> = ({ setScreen, t
 
         {/* Tabela de Classificação Final */}
         {standings.length > 0 && (
-            <section className="bg-card-dark rounded-[2rem] border border-white/5 p-5 shadow-xl mt-2">
+            <section className="bg-card-dark rounded-[2rem] border border-white/5 p-5 shadow-xl mt-2 tabular-nums">
                 <h3 className="text-[10px] font-black text-gray-500 uppercase tracking-[0.2em] mb-5 px-1">Classificação Final</h3>
                 <div className="flex flex-col gap-3">
                     {/* Cabeçalho da Tabela */}
-                    <div className="grid grid-cols-[30px_1fr_30px_30px_40px] gap-2 px-2 mb-1 opacity-50 text-[8px] font-black uppercase tracking-widest text-center text-gray-400">
+                    <div className="grid grid-cols-[28px_1fr_24px_24px_34px_36px] gap-1.5 px-2 mb-1 opacity-70 text-[8px] font-black uppercase tracking-widest text-center text-gray-400">
                         <span>Pos</span>
                         <span className="text-left">Equipa</span>
                         <span>V</span>
                         <span>D</span>
                         <span>Sal</span>
+                        <span className="text-amber-400">Pts</span>
                     </div>
                     
                     {standings.map((team, idx) => {
@@ -237,16 +257,14 @@ export const HistoryDetailScreen: React.FC<HistoryDetailProps> = ({ setScreen, t
                         else if (idx === 2) medal = '🥉';
 
                         return (
-                            <div key={team.id} className="grid grid-cols-[30px_1fr_30px_30px_40px] gap-2 items-center bg-white/5 rounded-xl p-2 border border-white/5 relative overflow-hidden">
-                                {idx === 0 && <div className="absolute left-0 top-0 bottom-0 w-1 bg-yellow-500"></div>}
-                                
+                            <div key={team.id} className="grid grid-cols-[28px_1fr_24px_24px_34px_36px] gap-1.5 items-center bg-white/5 rounded-xl p-2 border border-white/5 relative overflow-hidden">
                                 {/* Posição / Medalha */}
                                 <div className="flex items-center justify-center text-sm">
                                     {medal ? <span className="text-lg filter drop-shadow-md">{medal}</span> : <span className="text-[10px] font-black text-gray-500">{idx + 1}º</span>}
                                 </div>
 
                                 {/* Equipa (Avatares + Nomes) */}
-                                <div className="flex items-center gap-2 overflow-hidden">
+                                <div className="flex items-center gap-1.5 overflow-hidden">
                                     <div className="flex -space-x-2 shrink-0">
                                         {team.players.map(p => (
                                             <div key={p.id}>{renderGlobalAvatar(p, 'size-6')}</div>
@@ -266,6 +284,11 @@ export const HistoryDetailScreen: React.FC<HistoryDetailProps> = ({ setScreen, t
                                 {/* Saldo */}
                                 <div className={`text-center text-[10px] font-black ${team.pointsDiff > 0 ? 'text-primary' : team.pointsDiff < 0 ? 'text-gray-500' : 'text-white'}`}>
                                     {team.pointsDiff > 0 ? '+' : ''}{team.pointsDiff}
+                                </div>
+
+                                {/* Bónus de Lugar */}
+                                <div className={`text-center text-[10px] font-black ${team.placementPoints > 0 ? 'text-amber-400' : 'text-gray-500'}`}>
+                                    +{team.placementPoints}
                                 </div>
                             </div>
                         );

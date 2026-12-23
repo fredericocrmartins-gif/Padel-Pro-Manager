@@ -2,6 +2,11 @@
 import React, { useState, useMemo } from 'react';
 import { Tournament, Player, Match, Location, Screen } from '../types';
 import { renderGlobalAvatar } from './ProfileScreen';
+import {
+  getTournamentStandings,
+  getPlacementBucket,
+  getLatestPlayer as resolveLatestPlayer,
+} from '../utils';
 
 interface GlobalStatsProps {
   history?: Tournament[];
@@ -22,15 +27,41 @@ interface PlayerStats extends Player {
   pointsConceded: number;
   tournamentsPlayed: number;
   tournamentsWon: number;
+  place1: number;
+  place2: number;
+  place3: number;
+  place4: number;
+  place5Plus: number;
+  podiums: number;
+  podiumRate: number;
+  avgPosition: number | null;
+  bonusPoints: number;
   maxWinStreak: number;
   currentStreak: number;
   balance: number;
 }
 
-type SortKey = keyof Pick<PlayerStats, 'gamesPlayed' | 'wins' | 'losses' | 'balance' | 'pointsScored' | 'pointsConceded' | 'tournamentsWon'>;
+type SortKey = keyof Pick<
+  PlayerStats,
+  | 'gamesPlayed'
+  | 'wins'
+  | 'losses'
+  | 'balance'
+  | 'pointsScored'
+  | 'pointsConceded'
+  | 'tournamentsWon'
+  | 'place1'
+  | 'place2'
+  | 'place3'
+  | 'place4'
+  | 'place5Plus'
+  | 'podiums'
+  | 'bonusPoints'
+>;
 
 export const GlobalStatsScreen: React.FC<GlobalStatsProps> = ({ history = [], players = [], locations = [], onViewTournament, onViewPlayer, selectedSeason, availableSeasons, onSelectSeason }) => {
   const [timeRange, setTimeRange] = useState<'all' | 'month' | 'year'>('all');
+  const [tableMode, setTableMode] = useState<'general' | 'podiums'>('general');
   const [drillDown, setDrillDown] = useState<{ title: string; type: string; data: any[] } | null>(null);
   const [sortConfig, setSortConfig] = useState<{ key: SortKey; direction: 'asc' | 'desc' }>({ 
     key: 'tournamentsWon', 
@@ -42,6 +73,14 @@ export const GlobalStatsScreen: React.FC<GlobalStatsProps> = ({ history = [], pl
       key,
       direction: prev.key === key && prev.direction === 'desc' ? 'asc' : 'desc'
     }));
+  };
+
+  const handleTableModeChange = (mode: 'general' | 'podiums') => {
+    setTableMode(mode);
+    setSortConfig({
+      key: mode === 'general' ? 'tournamentsWon' : 'podiums',
+      direction: 'desc',
+    });
   };
 
   const getWinnersOfTournament = (t: Tournament) => {
@@ -78,6 +117,7 @@ export const GlobalStatsScreen: React.FC<GlobalStatsProps> = ({ history = [], pl
 
   const stats = useMemo(() => {
     const pStats = new Map<string, PlayerStats>();
+    const posSums = new Map<string, { sum: number; count: number }>();
     const duoStats = new Map<string, { wins: number, games: number, p1: Player, p2: Player }>();
     const locStats = new Map<string, number>();
     
@@ -89,16 +129,16 @@ export const GlobalStatsScreen: React.FC<GlobalStatsProps> = ({ history = [], pl
       pStats.set(p.id, { 
         ...p, gamesPlayed: 0, wins: 0, losses: 0, 
         pointsScored: 0, pointsConceded: 0, 
-        tournamentsPlayed: 0, tournamentsWon: 0, 
+        tournamentsPlayed: 0, tournamentsWon: 0,
+        place1: 0, place2: 0, place3: 0, place4: 0, place5Plus: 0,
+        podiums: 0, podiumRate: 0, avgPosition: null, bonusPoints: 0,
         maxWinStreak: 0, currentStreak: 0,
         balance: 0
       });
+      posSums.set(p.id, { sum: 0, count: 0 });
     });
 
-    const getLatestPlayer = (hp: Player) => {
-        if (!hp) return hp;
-        return players.find(p => p.id === hp.id) || hp;
-    };
+    const getLatestPlayer = (hp: Player) => resolveLatestPlayer(hp, players);
 
     filteredHistory.forEach(t => {
       const locationName = locations.find(l => l.id === t.locationId)?.name || 'Local N/A';
@@ -152,16 +192,46 @@ export const GlobalStatsScreen: React.FC<GlobalStatsProps> = ({ history = [], pl
           });
         });
 
-        const sortedStandings = Array.from(teamResults.values()).sort((a, b) => b.wins - a.wins || b.diff - a.diff);
-        if (sortedStandings.length > 0) {
-          const winners = sortedStandings[0].ids;
-          winners.forEach(id => {
-            const ps = pStats.get(id);
-            if (ps) ps.tournamentsWon++;
+        const standings = getTournamentStandings(t.matches);
+        const bestPlaceByPlayer = new Map<string, { position: number; bonus: number }>();
+
+        standings.forEach(team => {
+          team.playerIds.forEach(id => {
+            const existing = bestPlaceByPlayer.get(id);
+            if (!existing || team.position < existing.position) {
+              bestPlaceByPlayer.set(id, {
+                position: team.position,
+                bonus: team.placementPoints,
+              });
+            }
           });
-        }
+        });
+
+        bestPlaceByPlayer.forEach((info, id) => {
+          const ps = pStats.get(id);
+          const posTrack = posSums.get(id);
+          if (!ps || !posTrack) return;
+          const bucket = getPlacementBucket(info.position);
+          if (bucket === 1) { ps.place1++; ps.tournamentsWon++; }
+          else if (bucket === 2) ps.place2++;
+          else if (bucket === 3) ps.place3++;
+          else if (bucket === 4) ps.place4++;
+          else ps.place5Plus++;
+
+          if (info.position <= 3) ps.podiums++;
+          ps.bonusPoints += info.bonus;
+          posTrack.sum += info.position;
+          posTrack.count++;
+          ps.avgPosition = Math.round((posTrack.sum / posTrack.count) * 10) / 10;
+        });
       }
-      tPlayers.forEach(id => { const ps = pStats.get(id); if (ps) ps.tournamentsPlayed++; });
+      tPlayers.forEach(id => {
+        const ps = pStats.get(id);
+        if (ps) {
+          ps.tournamentsPlayed++;
+          ps.podiumRate = ps.tournamentsPlayed > 0 ? Math.round((ps.podiums / ps.tournamentsPlayed) * 100) : 0;
+        }
+      });
     });
 
     const activePlayers = Array.from(pStats.values()).filter(p => p.gamesPlayed > 0);
@@ -195,6 +265,8 @@ export const GlobalStatsScreen: React.FC<GlobalStatsProps> = ({ history = [], pl
       mostAttendance: [...activePlayers].sort((a,b) => b.tournamentsPlayed - a.tournamentsPlayed),
       mostPointsELO: [...activePlayers].sort((a,b) => (b.rankingPoints || 0) - (a.rankingPoints || 0)),
       mostStreaks: [...activePlayers].sort((a,b) => b.maxWinStreak - a.maxWinStreak),
+      mostPodiums: [...activePlayers].sort((a,b) => b.podiums - a.podiums || b.place1 - a.place1),
+      mostRunnerUps: [...activePlayers].sort((a,b) => b.place2 - a.place2 || b.podiums - a.podiums),
       duos,
       locationsRanked,
       matchEquilibrium,
@@ -304,68 +376,150 @@ export const GlobalStatsScreen: React.FC<GlobalStatsProps> = ({ history = [], pl
             <span className="text-[8px] font-black text-orange-400 uppercase">Ranking ELO</span>
             <div className="flex items-center gap-2">
               {stats.mostPointsELO[0] && renderGlobalAvatar(stats.mostPointsELO[0], 'size-8')}
-              <div className="flex flex-col">
+              <div className="flex flex-col text-left">
                 <span className="text-xs font-black text-white">{stats.mostPointsELO[0]?.nickname || stats.mostPointsELO[0]?.name.split(' ')[0] || '-'}</span>
-                <span className="text-[10px] font-bold text-gray-500">{stats.mostPointsELO[0]?.rankingPoints || 0} pts</span>
+                <span className="text-[10px] font-bold text-gray-500 tabular-nums">{stats.mostPointsELO[0]?.rankingPoints || 0} pts</span>
+              </div>
+            </div>
+          </button>
+          <button onClick={() => setDrillDown({ title: 'Mais Pódios (Top 3)', type: 'players-podiums', data: stats.mostPodiums })} className="bg-card-dark p-4 rounded-3xl border border-white/5 flex flex-col gap-3">
+            <span className="text-[8px] font-black text-amber-400 uppercase">Mais Pódios</span>
+            <div className="flex items-center gap-2">
+              {stats.mostPodiums[0] && renderGlobalAvatar(stats.mostPodiums[0], 'size-8')}
+              <div className="flex flex-col text-left">
+                <span className="text-xs font-black text-white">{stats.mostPodiums[0]?.nickname || stats.mostPodiums[0]?.name.split(' ')[0] || '-'}</span>
+                <span className="text-[10px] font-bold text-gray-500 tabular-nums">{stats.mostPodiums[0]?.podiums || 0} pódios</span>
+              </div>
+            </div>
+          </button>
+          <button onClick={() => setDrillDown({ title: 'Mais Segundos Lugares', type: 'players-runnerups', data: stats.mostRunnerUps })} className="bg-card-dark p-4 rounded-3xl border border-white/5 flex flex-col gap-3">
+            <span className="text-[8px] font-black text-slate-300 uppercase">Mais 2.º Lugares</span>
+            <div className="flex items-center gap-2">
+              {stats.mostRunnerUps[0] && renderGlobalAvatar(stats.mostRunnerUps[0], 'size-8')}
+              <div className="flex flex-col text-left">
+                <span className="text-xs font-black text-white">{stats.mostRunnerUps[0]?.nickname || stats.mostRunnerUps[0]?.name.split(' ')[0] || '-'}</span>
+                <span className="text-[10px] font-bold text-gray-500 tabular-nums">{stats.mostRunnerUps[0]?.place2 || 0} vices</span>
               </div>
             </div>
           </button>
         </div>
       </section>
 
-      {/* Tabela de Ranking Geral com Ordenação */}
-      <section className="space-y-4">
-        <div className="flex items-center justify-between px-1">
-          <h3 className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Ranking de Dados dos Jogadores</h3>
-          <span className="text-[8px] text-primary font-bold uppercase tracking-wider">Clique nos títulos para ordenar</span>
+      {/* Tabela de Ranking Geral com Ordenação e Vista Geral / Pódios */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-2 px-1">
+          <div>
+            <h3 className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Ranking de Dados dos Jogadores</h3>
+            <span className="text-[8px] text-primary font-bold uppercase tracking-wider">Clique nos títulos para ordenar</span>
+          </div>
+          <div className="flex bg-white/5 rounded-xl p-0.5 border border-white/10 shrink-0">
+            <button
+              onClick={() => handleTableModeChange('general')}
+              className={`px-2.5 py-1.5 text-[9px] font-black uppercase rounded-lg transition-colors whitespace-nowrap ${tableMode === 'general' ? 'bg-primary text-background-dark' : 'text-gray-400'}`}
+            >
+              Geral
+            </button>
+            <button
+              onClick={() => handleTableModeChange('podiums')}
+              className={`px-2.5 py-1.5 text-[9px] font-black uppercase rounded-lg transition-colors whitespace-nowrap ${tableMode === 'podiums' ? 'bg-amber-400 text-background-dark' : 'text-gray-400'}`}
+            >
+              Pódios
+            </button>
+          </div>
         </div>
         <div className="bg-card-dark rounded-[2rem] border border-white/5 shadow-xl overflow-hidden">
           <div className="overflow-x-auto hide-scrollbar">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-white/5">
-                  <th className="px-2 py-3 text-[8px] font-black text-gray-500 uppercase min-w-[90px]">Jogador</th>
-                  <SortHeader label="J" sortKey="gamesPlayed" />
-                  <SortHeader label="V" sortKey="wins" />
-                  <SortHeader label="D" sortKey="losses" />
-                  <SortHeader label="S" sortKey="balance" />
-                  <SortHeader label="PG" sortKey="pointsScored" />
-                  <SortHeader label="PS" sortKey="pointsConceded" />
-                  <th onClick={() => handleSort('tournamentsWon')} className={`px-1 py-3 text-[8px] font-black uppercase text-center cursor-pointer transition-colors ${sortConfig.key === 'tournamentsWon' ? 'bg-yellow-500/20 text-yellow-500' : 'bg-yellow-500/5 text-gray-500'}`}>
-                    <div className="flex items-center justify-center gap-0.5">
-                      Tít
-                      {sortConfig.key === 'tournamentsWon' && (
-                        <span className="material-symbols-outlined text-[12px] -ml-0.5">
-                          {sortConfig.direction === 'desc' ? 'keyboard_arrow_down' : 'keyboard_arrow_up'}
-                        </span>
-                      )}
-                    </div>
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/5">
-                {sortedActivePlayers.map((p, idx) => (
-                  <tr key={p.id} className={`${idx === 0 && sortConfig.key === 'tournamentsWon' ? 'bg-primary/5' : ''} active:bg-white/5 transition-colors`} onClick={() => onViewPlayer?.(p.id)}>
-                    <td className="px-2 py-3 whitespace-nowrap">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[9px] font-black text-gray-700 w-3 shrink-0">{idx + 1}</span>
-                        {renderGlobalAvatar(p, 'size-6')}
-                        <span className="text-[10px] font-black text-white">{p.nickname || p.name.split(' ')[0]}</span>
+            {tableMode === 'general' ? (
+              <table className="w-full text-left border-collapse tabular-nums">
+                <thead>
+                  <tr className="bg-white/5">
+                    <th className="px-2 py-3 text-[8px] font-black text-gray-500 uppercase min-w-[90px]">Jogador</th>
+                    <SortHeader label="J" sortKey="gamesPlayed" />
+                    <SortHeader label="V" sortKey="wins" />
+                    <SortHeader label="D" sortKey="losses" />
+                    <SortHeader label="S" sortKey="balance" />
+                    <SortHeader label="PG" sortKey="pointsScored" />
+                    <SortHeader label="PS" sortKey="pointsConceded" />
+                    <th onClick={() => handleSort('tournamentsWon')} className={`px-1 py-3 text-[8px] font-black uppercase text-center cursor-pointer transition-colors ${sortConfig.key === 'tournamentsWon' ? 'bg-yellow-500/20 text-yellow-500' : 'bg-yellow-500/5 text-gray-500'}`}>
+                      <div className="flex items-center justify-center gap-0.5">
+                        Tít
+                        {sortConfig.key === 'tournamentsWon' && (
+                          <span className="material-symbols-outlined text-[12px] -ml-0.5">
+                            {sortConfig.direction === 'desc' ? 'keyboard_arrow_down' : 'keyboard_arrow_up'}
+                          </span>
+                        )}
                       </div>
-                    </td>
-                    <td className={`px-1 py-3 text-[10px] font-bold text-center ${sortConfig.key === 'gamesPlayed' ? 'text-primary' : 'text-white'}`}>{p.gamesPlayed}</td>
-                    <td className={`px-1 py-3 text-[10px] font-bold text-center ${sortConfig.key === 'wins' ? 'text-emerald-400' : 'text-emerald-400/70'}`}>{p.wins}</td>
-                    <td className={`px-1 py-3 text-[10px] font-bold text-center ${sortConfig.key === 'losses' ? 'text-red-400' : 'text-red-400/70'}`}>{p.losses}</td>
-                    <td className={`px-1 py-3 text-[10px] font-black text-center ${sortConfig.key === 'balance' ? 'text-primary' : p.balance >= 0 ? 'text-white/80' : 'text-red-500'}`}>
-                      {p.balance > 0 ? `+${p.balance}` : p.balance}
-                    </td>
-                    <td className={`px-1 py-3 text-[10px] font-bold text-center ${sortConfig.key === 'pointsScored' ? 'text-emerald-500' : 'text-emerald-500/50'}`}>{p.pointsScored}</td>
-                    <td className={`px-1 py-3 text-[10px] font-bold text-center ${sortConfig.key === 'pointsConceded' ? 'text-red-500' : 'text-red-500/50'}`}>{p.pointsConceded}</td>
-                    <td className={`px-1 py-3 text-[10px] font-black text-center ${sortConfig.key === 'tournamentsWon' ? 'text-yellow-500 bg-yellow-500/10' : 'text-yellow-500/60 bg-yellow-500/5'}`}>{p.tournamentsWon}</td>
+                    </th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {sortedActivePlayers.map((p, idx) => (
+                    <tr key={p.id} className={`${idx === 0 && sortConfig.key === 'tournamentsWon' ? 'bg-primary/5' : ''} active:bg-white/5 transition-colors`} onClick={() => onViewPlayer?.(p.id)}>
+                      <td className="px-2 py-3 whitespace-nowrap">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[9px] font-black text-gray-700 w-3 shrink-0">{idx + 1}</span>
+                          {renderGlobalAvatar(p, 'size-6')}
+                          <span className="text-[10px] font-black text-white">{p.nickname || p.name.split(' ')[0]}</span>
+                        </div>
+                      </td>
+                      <td className={`px-1 py-3 text-[10px] font-bold text-center ${sortConfig.key === 'gamesPlayed' ? 'text-primary' : 'text-white'}`}>{p.gamesPlayed}</td>
+                      <td className={`px-1 py-3 text-[10px] font-bold text-center ${sortConfig.key === 'wins' ? 'text-emerald-400' : 'text-emerald-400/70'}`}>{p.wins}</td>
+                      <td className={`px-1 py-3 text-[10px] font-bold text-center ${sortConfig.key === 'losses' ? 'text-red-400' : 'text-red-400/70'}`}>{p.losses}</td>
+                      <td className={`px-1 py-3 text-[10px] font-black text-center ${sortConfig.key === 'balance' ? 'text-primary' : p.balance >= 0 ? 'text-white/80' : 'text-red-500'}`}>
+                        {p.balance > 0 ? `+${p.balance}` : p.balance}
+                      </td>
+                      <td className={`px-1 py-3 text-[10px] font-bold text-center ${sortConfig.key === 'pointsScored' ? 'text-emerald-500' : 'text-emerald-500/50'}`}>{p.pointsScored}</td>
+                      <td className={`px-1 py-3 text-[10px] font-bold text-center ${sortConfig.key === 'pointsConceded' ? 'text-red-500' : 'text-red-500/50'}`}>{p.pointsConceded}</td>
+                      <td className={`px-1 py-3 text-[10px] font-black text-center ${sortConfig.key === 'tournamentsWon' ? 'text-yellow-500 bg-yellow-500/10' : 'text-yellow-500/60 bg-yellow-500/5'}`}>{p.tournamentsWon}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <table className="w-full text-left border-collapse tabular-nums">
+                <thead>
+                  <tr className="bg-white/5">
+                    <th className="px-2 py-3 text-[8px] font-black text-gray-500 uppercase min-w-[90px]">Jogador</th>
+                    <SortHeader label="1º" sortKey="place1" />
+                    <SortHeader label="2º" sortKey="place2" />
+                    <SortHeader label="3º" sortKey="place3" />
+                    <SortHeader label="4º" sortKey="place4" />
+                    <SortHeader label="5º+" sortKey="place5Plus" />
+                    <SortHeader label="Pód" sortKey="podiums" />
+                    <th onClick={() => handleSort('bonusPoints')} className={`px-1 py-3 text-[8px] font-black uppercase text-center cursor-pointer transition-colors ${sortConfig.key === 'bonusPoints' ? 'bg-amber-500/20 text-amber-400' : 'bg-amber-500/5 text-gray-500'}`}>
+                      <div className="flex items-center justify-center gap-0.5">
+                        Bón
+                        {sortConfig.key === 'bonusPoints' && (
+                          <span className="material-symbols-outlined text-[12px] -ml-0.5">
+                            {sortConfig.direction === 'desc' ? 'keyboard_arrow_down' : 'keyboard_arrow_up'}
+                          </span>
+                        )}
+                      </div>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {sortedActivePlayers.map((p, idx) => (
+                    <tr key={p.id} className={`${idx === 0 && sortConfig.key === 'podiums' ? 'bg-amber-500/5' : ''} active:bg-white/5 transition-colors`} onClick={() => onViewPlayer?.(p.id)}>
+                      <td className="px-2 py-3 whitespace-nowrap">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[9px] font-black text-gray-700 w-3 shrink-0">{idx + 1}</span>
+                          {renderGlobalAvatar(p, 'size-6')}
+                          <span className="text-[10px] font-black text-white">{p.nickname || p.name.split(' ')[0]}</span>
+                        </div>
+                      </td>
+                      <td className={`px-1 py-3 text-[10px] font-bold text-center ${sortConfig.key === 'place1' ? 'text-amber-400' : 'text-amber-400/75'}`}>{p.place1}</td>
+                      <td className={`px-1 py-3 text-[10px] font-bold text-center ${sortConfig.key === 'place2' ? 'text-white' : 'text-slate-300/75'}`}>{p.place2}</td>
+                      <td className={`px-1 py-3 text-[10px] font-bold text-center ${sortConfig.key === 'place3' ? 'text-orange-400' : 'text-orange-400/75'}`}>{p.place3}</td>
+                      <td className={`px-1 py-3 text-[10px] font-bold text-center ${sortConfig.key === 'place4' ? 'text-primary' : 'text-primary/70'}`}>{p.place4}</td>
+                      <td className={`px-1 py-3 text-[10px] font-bold text-center ${sortConfig.key === 'place5Plus' ? 'text-gray-200' : 'text-gray-400'}`}>{p.place5Plus}</td>
+                      <td className={`px-1 py-3 text-[10px] font-black text-center ${sortConfig.key === 'podiums' ? 'text-amber-400' : 'text-white'}`}>{p.podiums}</td>
+                      <td className={`px-1 py-3 text-[10px] font-black text-center ${sortConfig.key === 'bonusPoints' ? 'text-amber-400 bg-amber-500/10' : 'text-amber-400/70 bg-amber-500/5'}`}>+{p.bonusPoints}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
         </div>
       </section>
@@ -418,8 +572,18 @@ export const GlobalStatsScreen: React.FC<GlobalStatsProps> = ({ history = [], pl
                   {renderGlobalAvatar(p, 'size-10')}
                   <div><p className="text-sm font-black text-white">{p.nickname || p.name}</p><p className="text-[9px] text-gray-500 uppercase">{p.level}</p></div>
                 </div>
-                <p className="text-xs font-black text-primary">
-                  {drillDown.type === 'players-wins' ? `${p.wins}V` : drillDown.type === 'players-streaks' ? `${p.maxWinStreak}S` : drillDown.type === 'players-elo' ? `${p.rankingPoints} pts` : `${p.tournamentsPlayed} T`}
+                <p className="text-xs font-black text-primary tabular-nums">
+                  {drillDown.type === 'players-wins'
+                    ? `${p.wins}V`
+                    : drillDown.type === 'players-streaks'
+                    ? `${p.maxWinStreak}S`
+                    : drillDown.type === 'players-elo'
+                    ? `${p.rankingPoints} pts`
+                    : drillDown.type === 'players-podiums'
+                    ? `${p.podiums} pód (${p.place1}/${p.place2}/${p.place3})`
+                    : drillDown.type === 'players-runnerups'
+                    ? `${p.place2}x 2.º`
+                    : `${p.tournamentsPlayed} T`}
                 </p>
               </button>
             ))}
